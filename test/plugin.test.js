@@ -1,0 +1,162 @@
+"use strict";
+// Tests Node du module assemblé (plugin/main.js) avec un faux Obsidian. Le rendu WebGL est vérifié
+// à part dans le navigateur (prototype/plugin-test.html).
+
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const path = require("node:path");
+const Module = require("node:module");
+const { execFileSync } = require("node:child_process");
+
+const ROOT = path.resolve(__dirname, "..");
+execFileSync(process.execPath, [path.join(ROOT, "build.js")]);
+
+class TFile {
+  constructor(p) {
+    this.path = p;
+    this.name = p.slice(p.lastIndexOf("/") + 1);
+    const dot = this.name.lastIndexOf(".");
+    this.extension = dot > 0 ? this.name.slice(dot + 1) : "";
+    this.basename = dot > 0 ? this.name.slice(0, dot) : this.name;
+  }
+}
+class Component {
+  constructor() {
+    this._events = [];
+  }
+  registerEvent(ref) {
+    this._events.push(ref);
+  }
+}
+class Plugin extends Component {
+  constructor(app) {
+    super();
+    this.app = app;
+    this.views = {};
+    this.commands = [];
+    this.ribbons = [];
+  }
+  registerView(type, factory) {
+    this.views[type] = factory;
+  }
+  addCommand(c) {
+    this.commands.push(c);
+  }
+  addRibbonIcon(icon, title, cb) {
+    this.ribbons.push({ icon, title, cb });
+  }
+}
+class ItemView extends Component {
+  constructor(leaf) {
+    super();
+    this.leaf = leaf;
+    this.app = leaf.app;
+  }
+}
+const obsidian = { Plugin, ItemView, TFile };
+const originalLoad = Module._load;
+Module._load = function (request, parent, isMain) {
+  if (request === "obsidian") return obsidian;
+  return originalLoad.call(this, request, parent, isMain);
+};
+globalThis.window = globalThis;
+
+const Plugin_ = require(path.join(ROOT, "plugin", "main.js"));
+const I = Plugin_.__internals;
+
+function fakeApp(paths, resolved) {
+  const files = paths.map((p) => new TFile(p));
+  const opened = [];
+  const handlers = {};
+  const on = (name, cb) => {
+    (handlers[name] = handlers[name] || []).push(cb);
+    return { name };
+  };
+  return {
+    opened,
+    handlers,
+    vault: {
+      getFiles: () => files,
+      getName: () => "coffre",
+      getAbstractFileByPath: (p) => files.find((f) => f.path === p) || null,
+      on
+    },
+    metadataCache: { resolvedLinks: resolved, on },
+    workspace: {
+      onLayoutReady: (cb) => cb(),
+      getLeavesOfType: () => [],
+      getLeaf: () => ({ openFile: async (f) => opened.push(f.path) })
+    }
+  };
+}
+
+test("le module s'exporte correctement et embarque le moteur", () => {
+  assert.equal(typeof Plugin_, "function");
+  assert.equal(typeof I.NeuronGraph.createNeuronGraph, "function");
+  assert.equal(typeof I.NeuronGraph.buildGraphFromFiles, "function");
+  assert.equal(I.VIEW_TYPE, "graphe-coffre-view");
+});
+
+test("collectVaultFiles : liens résolus, index exclu, ordre stable", () => {
+  const app = fakeApp(["b.md", "a.md", "Index du coffre.md", "img.png", "P/x.md"], {
+    "a.md": { "b.md": 1, "a.md": 1, "Index du coffre.md": 1 },
+    "b.md": { "P/x.md": 2 },
+    "Index du coffre.md": { "a.md": 1 }
+  });
+  const files = I.collectVaultFiles(app);
+  assert.deepEqual(files.map((f) => f.path), ["P/x.md", "a.md", "b.md", "img.png"]);
+  assert.deepEqual(files.find((f) => f.path === "a.md").links, ["b.md"]);
+  assert.equal(files.find((f) => f.path === "img.png").kind, "file");
+  assert.equal(I.signature(files), I.signature(I.collectVaultFiles(app)));
+});
+
+test("chargement : vue, commande, bouton, écoute des changements", async () => {
+  const app = fakeApp(["a.md"], {});
+  const plugin = new Plugin_(app);
+  await plugin.onload();
+  assert.ok(plugin.views[I.VIEW_TYPE]);
+  assert.equal(plugin.commands[0].name, "Ouvrir le graphe du coffre");
+  assert.equal(plugin.ribbons[0].title, "Graphe du coffre");
+  for (const ev of ["create", "delete", "rename", "resolved"]) assert.equal(app.handlers[ev].length, 1, ev);
+  plugin.onunload();
+});
+
+test("ouverture d'un fichier depuis le graphe", async () => {
+  const app = fakeApp(["P/x.md", "doc.gdoc"], {});
+  const plugin = new Plugin_(app);
+  await plugin.openPath("doc.gdoc");
+  await plugin.openPath("absent.md");
+  assert.deepEqual(app.opened, ["doc.gdoc"]);
+});
+
+test("moteur : graphe construit à partir des fichiers", () => {
+  const NG = I.NeuronGraph;
+  const g = NG.buildGraphFromFiles(
+    [
+      { path: "1 Projets/A/A.md", links: ["2 Domaines/B.md", "2 Domaines/B.md"] },
+      { path: "2 Domaines/B.md", links: ["1 Projets/A/A.md"] },
+      { path: "racine.md", links: [] },
+      { path: "img.png", links: [] }
+    ],
+    { rootLabel: "Coffre" }
+  );
+  assert.equal(g.nodes[0].kind, "root");
+  assert.deepEqual(g.groups.map((x) => x.name), ["1 Projets", "2 Domaines", "Racine"]);
+  assert.equal(g.edges.filter((e) => e.kind === "link").length, 1, "lien aller-retour compté une fois");
+  const folders = g.nodes.filter((n) => n.kind === "folder").map((n) => n.path);
+  assert.deepEqual(folders.sort(), ["1 Projets", "1 Projets/A", "2 Domaines"]);
+  assert.equal(g.nodes.find((n) => n.path === "img.png").kind, "file");
+  const layout = NG.layoutGraph(g, 3);
+  assert.ok([...layout.positions].every(Number.isFinite));
+  const again = NG.layoutGraph(g, 3);
+  assert.deepEqual([...again.positions], [...layout.positions], "même coffre, même forme");
+});
+
+test("moteur : coffre vide ou avec un seul fichier", () => {
+  const NG = I.NeuronGraph;
+  for (const files of [[], [{ path: "seul.md", links: [] }]]) {
+    const g = NG.buildGraphFromFiles(files, {});
+    const layout = NG.layoutGraph(g, 1);
+    assert.ok([...layout.positions].every(Number.isFinite));
+  }
+});

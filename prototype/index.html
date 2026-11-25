@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Graphe du coffre : prototype</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #030305; overflow: hidden; }
+  #stage { position: absolute; inset: 0; }
+  #switch { position: absolute; left: 50%; top: 16px; transform: translateX(-50%); display: flex; gap: 4px; padding: 4px; border-radius: 999px; background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.12); z-index: 10; font-family: ui-monospace, "SF Mono", Menlo, monospace; }
+  #switch button { font: inherit; font-size: 11px; color: rgba(255,255,255,0.7); background: none; border: 0; border-radius: 999px; padding: 6px 12px; cursor: pointer; }
+  #switch button.on { background: rgba(255,255,255,0.14); color: #fff; }
+</style>
+</head>
+<body>
+<div id="stage"></div>
+<div id="switch">
+  <button data-set="simulated" class="on">Coffre simulé</button>
+  <button data-set="real">Mon coffre de test</button>
+</div>
+<script src="../src/neuron-graph.js"></script>
+<script src="data.js"></script>
+<script>
+  const style = document.createElement("style");
+  style.textContent = NeuronGraph.CSS;
+  document.head.appendChild(style);
+  const stage = document.getElementById("stage");
+  let graph = null;
+  function show(key) {
+    const set = PROTO_DATA[key];
+    if (graph) graph.destroy();
+    const data = NeuronGraph.buildGraphFromFiles(set.files, { rootLabel: set.title });
+    graph = NeuronGraph.createNeuronGraph(stage, data, {
+      seed: 42,
+      title: set.title,
+      onOpen: (n) => console.log("ouvrir", n.path)
+    });
+    window.__graph = graph;
+    document.querySelectorAll("#switch button").forEach((b) => b.classList.toggle("on", b.dataset.set === key));
+  }
+  document.querySelectorAll("#switch button").forEach((b) => b.addEventListener("click", () => show(b.dataset.set)));
+  show("simulated");
+</script>
+</body>
+</html>

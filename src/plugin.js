@@ -1,0 +1,127 @@
+// Module Obsidian « Graphe du coffre » : vue 3D / 2D du coffre avec le moteur NeuronGraph.
+// Ce fichier est assemblé avec src/neuron-graph.js par build.js (NeuronGraph est défini avant).
+"use strict";
+
+const obsidian = require("obsidian");
+
+const VIEW_TYPE = "graphe-coffre-view";
+const EXCLUDED = new Set(["Index du coffre.md"]);
+const REFRESH_DELAY_MS = 1500;
+
+// Fichiers du coffre et liens résolus, au format attendu par NeuronGraph.buildGraphFromFiles.
+function collectVaultFiles(app) {
+  const resolved = app.metadataCache.resolvedLinks || {};
+  const files = [];
+  for (const file of app.vault.getFiles()) {
+    if (EXCLUDED.has(file.path)) continue;
+    const links = Object.keys(resolved[file.path] || {}).filter((p) => p !== file.path && !EXCLUDED.has(p));
+    links.sort();
+    files.push({ path: file.path, links, kind: file.extension === "md" ? "note" : "file" });
+  }
+  files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  return files;
+}
+
+function signature(files) {
+  return files.map((f) => `${f.path}>${f.links.join("|")}`).join("\n");
+}
+
+class GraphView extends obsidian.ItemView {
+  constructor(leaf, plugin) {
+    super(leaf);
+    this.plugin = plugin;
+    this.graph = null;
+    this.lastSignature = null;
+  }
+  getViewType() {
+    return VIEW_TYPE;
+  }
+  getDisplayText() {
+    return "Graphe du coffre";
+  }
+  getIcon() {
+    return "orbit";
+  }
+  async onOpen() {
+    this.contentEl.empty();
+    this.contentEl.addClass("graphe-coffre-content");
+    this.stage = this.contentEl.createDiv({ cls: "graphe-coffre-stage" });
+    this.render();
+  }
+  async onClose() {
+    if (this.graph) this.graph.destroy();
+    this.graph = null;
+  }
+  render() {
+    const app = this.app;
+    const files = collectVaultFiles(app);
+    const sig = signature(files);
+    if (this.graph && sig === this.lastSignature) return;
+    this.lastSignature = sig;
+    const name = app.vault.getName();
+    const data = NeuronGraph.buildGraphFromFiles(files, { rootLabel: name });
+    if (this.graph) {
+      this.graph.setGraph(data);
+      return;
+    }
+    this.graph = NeuronGraph.createNeuronGraph(this.stage, data, {
+      seed: NeuronGraph._internals.hashString(name),
+      title: name,
+      onOpen: (node) => this.plugin.openPath(node.path)
+    });
+  }
+}
+
+class GrapheCoffrePlugin extends obsidian.Plugin {
+  async onload() {
+    this.timer = null;
+    this.registerView(VIEW_TYPE, (leaf) => new GraphView(leaf, this));
+    this.addRibbonIcon("orbit", "Graphe du coffre", () => this.activateView());
+    this.addCommand({ id: "ouvrir", name: "Ouvrir le graphe du coffre", callback: () => this.activateView() });
+    this.app.workspace.onLayoutReady(() => {
+      const refresh = () => this.scheduleRefresh();
+      this.registerEvent(this.app.vault.on("create", refresh));
+      this.registerEvent(this.app.vault.on("delete", refresh));
+      this.registerEvent(this.app.vault.on("rename", refresh));
+      this.registerEvent(this.app.metadataCache.on("resolved", refresh));
+    });
+  }
+
+  onunload() {
+    if (this.timer !== null) window.clearTimeout(this.timer);
+    this.timer = null;
+  }
+
+  scheduleRefresh() {
+    if (this.timer !== null) window.clearTimeout(this.timer);
+    this.timer = window.setTimeout(() => {
+      this.timer = null;
+      for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE)) {
+        if (leaf.view instanceof GraphView) leaf.view.render();
+      }
+    }, REFRESH_DELAY_MS);
+  }
+
+  async activateView() {
+    const existing = this.app.workspace.getLeavesOfType(VIEW_TYPE);
+    if (existing.length > 0) {
+      this.app.workspace.revealLeaf(existing[0]);
+      return existing[0];
+    }
+    const leaf = this.app.workspace.getLeaf(true);
+    await leaf.setViewState({ type: VIEW_TYPE, active: true });
+    this.app.workspace.revealLeaf(leaf);
+    return leaf;
+  }
+
+  // Ouvre une note ou un fichier dans un nouvel onglet (un fichier Google s'ouvre alors dans Google).
+  async openPath(path) {
+    const file = this.app.vault.getAbstractFileByPath(path);
+    if (!(file instanceof obsidian.TFile)) return;
+    await this.app.workspace.getLeaf(true).openFile(file);
+  }
+}
+
+module.exports = GrapheCoffrePlugin;
+module.exports.default = GrapheCoffrePlugin;
+module.exports.__internals = { VIEW_TYPE, collectVaultFiles, signature, GraphView, NeuronGraph };

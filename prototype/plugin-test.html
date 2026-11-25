@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Graphe du coffre : essai du module assemblé</title>
+<link rel="stylesheet" href="../plugin/styles.css">
+<style>
+  html, body { margin: 0; height: 100%; background: #111; }
+  .view-content { position: absolute; inset: 0; }
+</style>
+</head>
+<body>
+<div id="leaf" class="view-content"></div>
+<script src="data.js"></script>
+<script>
+  // Faux Obsidian minimal : juste ce que plugin/main.js utilise.
+  HTMLElement.prototype.empty = function () { this.textContent = ""; };
+  HTMLElement.prototype.addClass = function (c) { this.classList.add(c); };
+  HTMLElement.prototype.createDiv = function (o) { const d = document.createElement("div"); if (o && o.cls) d.className = o.cls; this.appendChild(d); return d; };
+  class TFile { constructor(p) { this.path = p; this.name = p.slice(p.lastIndexOf("/") + 1); const i = this.name.lastIndexOf("."); this.extension = i > 0 ? this.name.slice(i + 1) : ""; } }
+  class Component { registerEvent() {} }
+  class Plugin extends Component { constructor(app) { super(); this.app = app; } registerView(t, f) { this.factory = f; } addRibbonIcon() {} addCommand() {} }
+  class ItemView extends Component { constructor(leaf) { super(); this.leaf = leaf; this.app = leaf.app; this.contentEl = leaf.el; } }
+  const obsidian = { Plugin, ItemView, TFile };
+
+  const set = PROTO_DATA[new URLSearchParams(location.search).get("set") || "real"];
+  const files = set.files.map((f) => new TFile(f.path));
+  const resolved = {};
+  for (const f of set.files) { resolved[f.path] = {}; for (const l of f.links) resolved[f.path][l] = 1; }
+  window.opened = [];
+  const app = {
+    vault: { getFiles: () => files, getName: () => set.title, getAbstractFileByPath: (p) => files.find((f) => f.path === p) || null, on: () => ({}) },
+    metadataCache: { resolvedLinks: resolved, on: () => ({}) },
+    workspace: { onLayoutReady: (cb) => cb(), getLeavesOfType: () => [], getLeaf: () => ({ openFile: async (f) => window.opened.push(f.path) }) }
+  };
+
+  fetch("../plugin/main.js").then((r) => r.text()).then(async (code) => {
+    const module = { exports: {} };
+    new Function("require", "module", "exports", code)((n) => { if (n === "obsidian") return obsidian; throw new Error(n); }, module, module.exports);
+    const PluginClass = module.exports;
+    const plugin = new PluginClass(app);
+    await plugin.onload();
+    const view = plugin.factory({ app, el: document.getElementById("leaf") });
+    await view.onOpen();
+    window.__view = view;
+    window.__ready = true;
+  }).catch((e) => { document.body.textContent = "Erreur : " + e.message; console.error(e); });
+</script>
+</body>
+</html>

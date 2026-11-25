@@ -1,0 +1,30 @@
+/* Graphe du coffre : généré par build.js */
+.ng-root { position: relative; overflow: hidden; background: #030305; color: #e8e8f0; font-family: ui-monospace, "SF Mono", Menlo, monospace; }
+.ng-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: grab; }
+.ng-labels { position: absolute; inset: 0; pointer-events: none; }
+.ng-label { position: absolute; left: 0; top: 0; pointer-events: auto; cursor: pointer; white-space: nowrap; font-size: 10px; letter-spacing: 0.06em; color: rgba(235,235,245,0.75); margin: 10px 0 0 10px; text-shadow: 0 0 6px #000; }
+.ng-label.ng-k-root, .ng-label.ng-k-folder { text-transform: uppercase; font-size: 9px; color: rgba(255,255,255,0.55); }
+.ng-label.ng-selected { color: #fff; font-size: 12px; }
+.ng-hud { position: absolute; inset: 0; pointer-events: none; }
+.ng-hud > * { pointer-events: auto; }
+.ng-head { position: absolute; left: 20px; top: 18px; }
+.ng-title { font-family: -apple-system, "Helvetica Neue", sans-serif; font-weight: 600; font-size: 22px; letter-spacing: -0.01em; }
+.ng-sub { font-size: 10px; opacity: 0.55; margin-top: 4px; letter-spacing: 0.05em; }
+.ng-legend { position: absolute; left: 20px; bottom: 20px; font-size: 10px; }
+.ng-bar { display: flex; width: 160px; height: 3px; margin-bottom: 10px; }
+.ng-bar span { flex: 1; }
+.ng-legend-row { display: flex; align-items: center; gap: 8px; margin: 3px 0; opacity: 0.7; }
+.ng-legend-row i { width: 6px; height: 6px; border-radius: 50%; display: inline-block; }
+.ng-controls { position: absolute; right: 16px; top: 16px; display: flex; gap: 8px; }
+.ng-controls button, .ng-card button { font: inherit; font-size: 11px; color: #fff; background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.16); border-radius: 999px; padding: 6px 12px; cursor: pointer; backdrop-filter: blur(6px); }
+.ng-controls button:hover, .ng-card button:hover { background: rgba(255,255,255,0.16); }
+.ng-narrow .ng-controls { top: 72px; left: 20px; right: auto; }
+.ng-narrow .ng-card { left: 16px; right: 16px; max-width: none; }
+.ng-card { position: absolute; right: 16px; bottom: 16px; max-width: 260px; padding: 14px 16px; border-radius: 14px; background: rgba(12,12,18,0.72); border: 1px solid rgba(255,255,255,0.1); backdrop-filter: blur(10px); opacity: 0; transform: translateY(8px); transition: opacity .25s, transform .25s; pointer-events: none; }
+.ng-card.ng-show { opacity: 1; transform: none; pointer-events: auto; }
+.ng-card-title { font-family: -apple-system, "Helvetica Neue", sans-serif; font-size: 15px; font-weight: 600; margin-bottom: 4px; }
+.ng-card-path { font-size: 10px; opacity: 0.55; margin-bottom: 2px; word-break: break-all; }
+.ng-card button { margin-top: 10px; }
+
+.graphe-coffre-content { padding: 0 !important; overflow: hidden; position: relative; }
+.graphe-coffre-stage { position: absolute; inset: 0; }
