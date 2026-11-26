@@ -20,7 +20,7 @@
   HTMLElement.prototype.createDiv = function (o) { const d = document.createElement("div"); if (o && o.cls) d.className = o.cls; this.appendChild(d); return d; };
   class TFile { constructor(p) { this.path = p; this.name = p.slice(p.lastIndexOf("/") + 1); const i = this.name.lastIndexOf("."); this.extension = i > 0 ? this.name.slice(i + 1) : ""; } }
   class Component { registerEvent() {} }
-  class Plugin extends Component { constructor(app) { super(); this.app = app; } registerView(t, f) { this.factory = f; } addRibbonIcon() {} addCommand() {} }
+  class Plugin extends Component { constructor(app) { super(); this.app = app; } registerView(t, f) { this.factory = f; } addRibbonIcon() {} addCommand() {} async loadData() { return window.__pluginData; } async saveData(d) { window.__pluginData = d; } }
   class ItemView extends Component { constructor(leaf) { super(); this.leaf = leaf; this.app = leaf.app; this.contentEl = leaf.el; } }
   const obsidian = { Plugin, ItemView, TFile };
 

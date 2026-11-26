@@ -7,7 +7,7 @@
 <style>
   html, body { margin: 0; height: 100%; background: #030305; overflow: hidden; }
   #stage { position: absolute; inset: 0; }
-  #switch { position: absolute; left: 50%; top: 16px; transform: translateX(-50%); display: flex; gap: 4px; padding: 4px; border-radius: 999px; background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.12); z-index: 10; font-family: ui-monospace, "SF Mono", Menlo, monospace; }
+  #switch { position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); display: flex; gap: 4px; padding: 4px; border-radius: 999px; background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.12); z-index: 10; font-family: ui-monospace, "SF Mono", Menlo, monospace; }
   #switch button { font: inherit; font-size: 11px; color: rgba(255,255,255,0.7); background: none; border: 0; border-radius: 999px; padding: 6px 12px; cursor: pointer; }
   #switch button.on { background: rgba(255,255,255,0.14); color: #fff; }
 </style>
@@ -33,6 +33,8 @@
     graph = NeuronGraph.createNeuronGraph(stage, data, {
       seed: 42,
       title: set.title,
+      settings: JSON.parse(localStorage.getItem("ng-settings") || "null"),
+      onSettingsChange: (next) => localStorage.setItem("ng-settings", JSON.stringify(next)),
       onOpen: (n) => console.log("ouvrir", n.path)
     });
     window.__graph = graph;

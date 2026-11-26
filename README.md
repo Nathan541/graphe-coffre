@@ -4,7 +4,9 @@ Module Obsidian qui affiche le coffre en graphe 3D : filaments courbes aux coule
 
 ## Lecture du graphe
 
-- Le centre blanc est le coffre. Chaque dossier de premier niveau a sa couleur (spectre arc-en-ciel) et forme une gerbe.
+- Chaque dossier de premier niveau a sa couleur et forme une gerbe, signalée par un grand numéro (« 01 ») et son titre en dessous. Le bloc grandit et rétrécit avec le zoom.
+- Palette unique pour le graphe, la légende et sa jauge : `#d7370f`, `#fff15a`, `#ef74db`, `#162afb`, `#63f1ff`, `#50f471` (d'après la série « Neurones » de Colorpong). La jauge est proportionnelle au nombre de fichiers de chaque dossier.
+- Une sphère de poussière très fine entoure le graphe. L'intérieur reste dégagé, le reste de la poussière flotte à l'extérieur.
 - Les dossiers et les notes sont reliés par l'arborescence. Les liens `[[ ]]` entre notes sont des filaments qui traversent les gerbes.
 - `Index du coffre.md` (module « Index du coffre ») est exclu.
 
@@ -13,7 +15,8 @@ Module Obsidian qui affiche le coffre en graphe 3D : filaments courbes aux coule
 - Ouvrir : icône en orbite dans la barre latérale, ou commande « Graphe du coffre : Ouvrir le graphe du coffre ».
 - Tourner : glisser. Zoomer : molette ou pincement. En 2D, glisser déplace la vue.
 - Toucher ou cliquer un nœud : ses voisins ressortent et une fiche apparaît. « Ouvrir », ou un second toucher, ouvre la note dans un nouvel onglet.
-- « Passer en 2D / 3D » et « Figer / Animer » en haut de la vue.
+- « Passer en 2D / 3D », « Figer / Animer » et « Réglages » en haut de la vue.
+- Réglages (enregistrés dans `data.json` du module) : fond (Gris Claude, Crépuscule, Nuit, Noir pur, thème Obsidian) et assombrissement, courbure, ondulation et opacité des liens, taille des nœuds, noms affichés, espacement, poussière, sphère et sa distance, rotation automatique, légende.
 - Le graphe se met à jour tout seul après une création, une suppression, un renommage ou un changement de liens.
 
 ## Structure

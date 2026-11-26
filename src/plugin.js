@@ -67,6 +67,8 @@ class GraphView extends obsidian.ItemView {
     this.graph = NeuronGraph.createNeuronGraph(this.stage, data, {
       seed: NeuronGraph._internals.hashString(name),
       title: name,
+      settings: this.plugin.settings,
+      onSettingsChange: (next) => this.plugin.saveSettings(next),
       onOpen: (node) => this.plugin.openPath(node.path)
     });
   }
@@ -75,6 +77,9 @@ class GraphView extends obsidian.ItemView {
 class GrapheCoffrePlugin extends obsidian.Plugin {
   async onload() {
     this.timer = null;
+    this.saveTimer = null;
+    const stored = await this.loadData();
+    this.settings = NeuronGraph.sanitizeSettings(stored && stored.settings);
     this.registerView(VIEW_TYPE, (leaf) => new GraphView(leaf, this));
     this.addRibbonIcon("orbit", "Graphe du coffre", () => this.activateView());
     this.addCommand({ id: "ouvrir", name: "Ouvrir le graphe du coffre", callback: () => this.activateView() });
@@ -90,6 +95,22 @@ class GrapheCoffrePlugin extends obsidian.Plugin {
   onunload() {
     if (this.timer !== null) window.clearTimeout(this.timer);
     this.timer = null;
+    if (this.saveTimer !== null) {
+      window.clearTimeout(this.saveTimer);
+      this.saveTimer = null;
+      this.saveData({ settings: this.settings });
+    }
+  }
+
+  // Réglages du panneau : enregistrés dans data.json du module, après une courte pause
+  // (un curseur qu'on fait glisser n'écrit qu'une fois).
+  saveSettings(next) {
+    this.settings = NeuronGraph.sanitizeSettings(next);
+    if (this.saveTimer !== null) window.clearTimeout(this.saveTimer);
+    this.saveTimer = window.setTimeout(() => {
+      this.saveTimer = null;
+      this.saveData({ settings: this.settings });
+    }, 600);
   }
 
   scheduleRefresh() {

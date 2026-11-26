@@ -39,6 +39,13 @@ class Plugin extends Component {
   registerView(type, factory) {
     this.views[type] = factory;
   }
+  async loadData() {
+    return this.app.__data;
+  }
+  async saveData(d) {
+    this.app.__data = d;
+    this.app.__saves = (this.app.__saves || 0) + 1;
+  }
   addCommand(c) {
     this.commands.push(c);
   }
@@ -159,4 +166,35 @@ test("moteur : coffre vide ou avec un seul fichier", () => {
     const layout = NG.layoutGraph(g, 1);
     assert.ok([...layout.positions].every(Number.isFinite));
   }
+});
+
+test("réglages : valeurs par défaut, lecture et enregistrement groupé", async () => {
+  const NG = I.NeuronGraph;
+  const app = fakeApp(["a.md"], {});
+  const plugin = new Plugin_(app);
+  await plugin.onload();
+  assert.deepEqual(plugin.settings, NG.DEFAULT_SETTINGS);
+  assert.equal(plugin.settings.background, "#131314");
+  plugin.saveSettings({ ...plugin.settings, curvature: 0.3 });
+  plugin.saveSettings({ ...plugin.settings, curvature: 0.4, inconnu: 1 });
+  await new Promise((r) => setTimeout(r, 700));
+  assert.equal(app.__saves, 1, "une seule écriture");
+  assert.equal(app.__data.settings.curvature, 0.4);
+  assert.equal(app.__data.settings.inconnu, undefined);
+  const again = new Plugin_(app);
+  await again.onload();
+  assert.equal(again.settings.curvature, 0.4, "réglage relu au chargement");
+  again.saveSettings({ ...again.settings, dust: 0.2 });
+  again.onunload();
+  assert.equal(app.__data.settings.dust, 0.2, "écrit aussi à la désactivation");
+  plugin.onunload();
+});
+
+test("réglages : valeurs invalides ramenées aux bornes", () => {
+  const NG = I.NeuronGraph;
+  const s = NG.sanitizeSettings({ curvature: 5, background: "rouge", legend: "oui", sphereGap: -1 });
+  assert.equal(s.curvature, 1);
+  assert.equal(s.background, NG.DEFAULT_SETTINGS.background);
+  assert.equal(s.legend, true);
+  assert.equal(s.sphereGap, 0.02);
 });
