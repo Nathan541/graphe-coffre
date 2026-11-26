@@ -195,7 +195,8 @@
     } catch (err) {}
     bg = bg || [0x1e / 255, 0x1e / 255, 0x1e / 255];
     const light = 0.2126 * bg[0] + 0.7152 * bg[1] + 0.0722 * bg[2] > 0.5;
-    text = text || (light ? [0.13, 0.13, 0.13] : [0.86, 0.86, 0.86]);
+    const textLight = text ? 0.2126 * text[0] + 0.7152 * text[1] + 0.0722 * text[2] > 0.5 : !light;
+    if (!text || textLight === light) text = light ? [0.13, 0.13, 0.13] : [0.86, 0.86, 0.86];
     const dust = light ? [0.35, 0.35, 0.4] : [0.78, 0.8, 0.86];
     return { bg, text, dust, light };
   }
@@ -726,6 +727,10 @@ void main() {
       const S = state.settings;
       state.theme = resolveTheme();
       container.style.background = cssRgb(state.theme.bg);
+      // Fond sombre : l'interface du graphe garde des couleurs claires, même si Obsidian est en
+      // thème clair (sinon texte foncé sur fond sombre, illisible). Fond clair : couleurs du thème.
+      container.classList.toggle("ng-dark", !state.theme.light);
+      container.style.setProperty("--ng-bg", cssRgb(state.theme.bg));
       // Même graine à chaque reconstruction : les formes ne changent pas quand on bouge un curseur.
       const rnd = mulberry32(((opts.seed || 1) ^ 0x9e3779b9) >>> 0);
       const G = g.groups.length;
@@ -1448,6 +1453,7 @@ void main() {
 
   const CSS = `
 .ng-root { position: relative; overflow: hidden; background: var(--background-primary, #1e1e1e); color: var(--text-normal, #dadada); font-family: var(--font-interface, -apple-system, "Inter", system-ui, sans-serif); }
+.ng-root.ng-dark { --text-normal: #dadada; --text-muted: #a3a3a3; --text-faint: #6f6f6f; --background-secondary: #242424; --background-modifier-border: #363636; --background-modifier-form-field: #2a2a2a; --interactive-normal: #363636; --interactive-hover: #3f3f3f; --background-primary: var(--ng-bg, #1e1e1e); color: #dadada; }
 .ng-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: grab; }
 .ng-labels { position: absolute; inset: 0; pointer-events: none; }
 .ng-label { position: absolute; left: 0; top: 0; pointer-events: auto; cursor: pointer; white-space: nowrap; font-size: 11px; color: var(--text-muted, #a3a3a3); margin: 9px 0 0 9px; text-shadow: 0 0 4px var(--background-primary, #1e1e1e), 0 0 2px var(--background-primary, #1e1e1e); }
