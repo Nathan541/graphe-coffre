@@ -39,7 +39,8 @@ const NeuronGraph = (function () {
   // ---------------------------------------------------------------------------
   // Couleurs : spectre arc-en-ciel, une teinte par dossier de premier niveau
   // ---------------------------------------------------------------------------
-  const SPECTRUM = ["#ff3b4e", "#ff8a1f", "#ffd21f", "#35e07a", "#19c6ff", "#3b6bff", "#9b4dff", "#ff3bc8"];
+  // Teintes adoucies : lisibles sur le fond d'Obsidian, sans effet néon.
+  const SPECTRUM = ["#d47a80", "#d69a6a", "#cdb96e", "#82b98f", "#6eaec4", "#7d93d0", "#a08acb", "#c483ad"];
 
   function hexToRgb(hex) {
     const n = parseInt(hex.slice(1), 16);
@@ -81,12 +82,45 @@ const NeuronGraph = (function () {
       const step = count <= 1 ? 0 : (SPECTRUM.length - 1) / (count - 1);
       return hexToRgb(SPECTRUM[Math.round(index * step)]);
     }
-    return hslToRgb((index / count) * 0.9, 0.95, 0.58);
+    return hslToRgb((index / count) * 0.9, 0.45, 0.64);
   }
   // Variation autour de la teinte du groupe : des faisceaux multicolores, pas des aplats.
   function jitterColor(rgb, rnd, amount) {
     const [h, s, l] = rgbToHsl(rgb[0], rgb[1], rgb[2]);
     return hslToRgb(h + (rnd() - 0.5) * amount, Math.min(1, s * (0.85 + rnd() * 0.3)), Math.min(0.75, Math.max(0.42, l + (rnd() - 0.5) * 0.18)));
+  }
+
+  // Couleur adoucie autour d'une teinte, avec une légère variation.
+  function softColor(rgb, rnd) {
+    const [h, s, l] = rgbToHsl(rgb[0], rgb[1], rgb[2]);
+    return hslToRgb(h + (rnd() - 0.5) * 0.05, Math.min(0.55, s * (0.9 + rnd() * 0.15)), Math.min(0.72, Math.max(0.55, l + (rnd() - 0.5) * 0.08)));
+  }
+
+  // Lit une couleur CSS (#rgb, #rrggbb, rgb(), rgba()) en composantes de 0 à 1.
+  function parseCssColor(text) {
+    const t = String(text || "").trim();
+    let m = /^#([0-9a-f]{3})$/i.exec(t);
+    if (m) return m[1].split("").map((c) => parseInt(c + c, 16) / 255);
+    m = /^#([0-9a-f]{6})/i.exec(t);
+    if (m) return [0, 2, 4].map((i) => parseInt(m[1].slice(i, i + 2), 16) / 255);
+    m = /^rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)/i.exec(t);
+    if (m) return [Number(m[1]) / 255, Number(m[2]) / 255, Number(m[3]) / 255];
+    return null;
+  }
+  // Couleurs du thème Obsidian (fond du graphe, texte) ; valeurs du thème sombre par défaut sinon.
+  function readTheme(container, opts) {
+    let bg = opts.background ? parseCssColor(opts.background) : null;
+    let text = null;
+    try {
+      const cs = (container.ownerDocument.defaultView || window).getComputedStyle(container);
+      bg = bg || parseCssColor(cs.getPropertyValue("--background-primary"));
+      text = parseCssColor(cs.getPropertyValue("--text-normal"));
+    } catch (err) {}
+    bg = bg || [0x1e / 255, 0x1e / 255, 0x1e / 255];
+    const light = 0.2126 * bg[0] + 0.7152 * bg[1] + 0.0722 * bg[2] > 0.5;
+    text = text || (light ? [0.13, 0.13, 0.13] : [0.86, 0.86, 0.86]);
+    const dust = light ? [0.35, 0.35, 0.4] : [0.78, 0.8, 0.86];
+    return { bg, text, dust, light };
   }
 
   // ---------------------------------------------------------------------------
@@ -380,16 +414,18 @@ uniform float uDim;
 uniform float uFadeNear;
 uniform float uFadeFar;
 uniform float uTwinkle;
+uniform float uDrift;
+uniform float uPulse;
 varying vec4 vColor;
 void main() {
-  vec3 p = aPos;
+  vec3 p = aPos + vec3(sin(uTime * 0.07 + aPhase), cos(uTime * 0.05 + aPhase * 1.3), sin(uTime * 0.06 + aPhase * 0.7)) * 0.05 * uDrift * uMotion;
   p.z *= (1.0 - uFlat);
   vec4 vp = uView * vec4(p, 1.0);
   gl_Position = uProj * vp;
-  float pulse = 1.0 + 0.12 * sin(uTime * 2.1 + aPhase) * uMotion;
+  float pulse = 1.0 + uPulse * sin(uTime * 1.6 + aPhase) * uMotion;
   gl_PointSize = max(1.0, aSize * pulse * uPx / max(0.2, -vp.z));
   float fade = clamp((-vp.z - uFadeNear) / (uFadeFar - uFadeNear), 0.0, 1.0);
-  float tw = mix(1.0, 0.55 + 0.45 * sin(uTime * 1.3 + aPhase * 3.0), uTwinkle);
+  float tw = mix(1.0, 0.65 + 0.35 * sin(uTime * 0.9 + aPhase * 3.0), uTwinkle);
   float a = aColor.a * mix(1.0, 0.35, fade) * mix(uDim, 1.0, aHi) * tw;
   vColor = vec4(aColor.rgb, a);
 }`;
@@ -400,11 +436,8 @@ void main() {
   vec2 d = gl_PointCoord - vec2(0.5);
   float r2 = dot(d, d) * 4.0;
   if (r2 > 1.0) discard;
-  float core = exp(-r2 * 9.0);
-  float halo = exp(-r2 * 2.5) * 0.45;
-  vec3 col = mix(vColor.rgb, vec3(1.0), core * 0.55);
-  float a = (core + halo) * vColor.a;
-  gl_FragColor = vec4(col * a, a);
+  float a = (1.0 - smoothstep(0.55, 1.0, r2)) * vColor.a;
+  gl_FragColor = vec4(vColor.rgb * a, a);
 }`;
 
   function compile(gl, type, src) {
@@ -536,6 +569,7 @@ void main() {
     const starHiBuf = gl.createBuffer();
 
     const state = {
+      theme: readTheme(container, opts),
       graph: null,
       layout: null,
       lineCount: 0,
@@ -578,7 +612,7 @@ void main() {
       const G = nextGraph.groups.length;
       const P = layout.positions;
       const posOf = (i) => [P[i * 3], P[i * 3 + 1], P[i * 3 + 2]];
-      const colors = nextGraph.nodes.map((n) => (n.kind === "root" ? [1, 1, 1] : jitterColor(groupColor(n.group, G), rnd, n.kind === "folder" ? 0.04 : 0.14)));
+      const colors = nextGraph.nodes.map((n) => (n.kind === "root" ? state.theme.text : softColor(groupColor(n.group, G), rnd)));
       state.colors = colors;
       state.neighbors = Array.from({ length: N }, () => new Set());
       for (const e of nextGraph.edges) {
@@ -596,41 +630,14 @@ void main() {
           rnd,
           bend: isLink ? 0.28 : 0.18,
           sCurve: isLink ? 1.0 : 0.6,
-          wiggle: isLink ? 0.05 : 0.07,
+          wiggle: isLink ? 0.035 : 0.045,
           segments: isLink ? 28 : 18,
           colorA: colors[e.source],
           colorB: colors[e.target],
-          alpha: isLink ? 0.75 : target.kind === "folder" ? 0.8 : 0.6,
+          alpha: isLink ? 0.7 : target.kind === "folder" ? 0.5 : 0.34,
           tail: false,
           hiKey: k
         });
-      });
-      // Filaments décoratifs : des flagelles qui partent de chaque nœud.
-      const E = nextGraph.edges.length;
-      nextGraph.nodes.forEach((n, i) => {
-        const base = n.kind === "root" ? 90 : n.kind === "folder" ? 16 + n.children * 2.5 : n.kind === "note" ? 9 + n.degree * 4 : 4;
-        const count = Math.min(140, Math.round(base * opts.density));
-        const p0 = posOf(i);
-        const outward = n.kind === "root" ? null : normalize(p0);
-        for (let t = 0; t < count; t++) {
-          const r = randomUnit(rnd);
-          const dir = outward ? normalize([outward[0] * 0.9 + r[0], outward[1] * 0.9 + r[1], outward[2] * 0.9 + r[2]]) : r;
-          const len = (n.kind === "root" ? 0.3 + rnd() * 0.5 : n.kind === "folder" ? 0.14 + rnd() * 0.3 : 0.08 + rnd() * 0.22) * (0.8 + Math.min(1.5, n.degree * 0.15));
-          const p1 = [p0[0] + dir[0] * len, p0[1] + dir[1] * len, p0[2] + dir[2] * len];
-          const c = jitterColor(colors[i], rnd, 0.22);
-          pushCurve(lines, hiKeys, p0, p1, {
-            rnd,
-            bend: 0.35,
-            sCurve: 1.2,
-            wiggle: 0.22,
-            segments: 12,
-            colorA: c,
-            colorB: jitterColor(c, rnd, 0.2),
-            alpha: n.kind === "root" ? 0.55 : 0.85,
-            tail: true,
-            hiKey: E + i
-          });
-        }
       });
       state.lineCount = lines.length / LINE_LAYOUT.stride;
       state.lineHiKeys = Int32Array.from(hiKeys);
@@ -642,21 +649,28 @@ void main() {
       nextGraph.nodes.forEach((n, i) => {
         const p = posOf(i);
         const c = colors[i];
-        const size = n.kind === "root" ? 34 : n.kind === "folder" ? 16 + Math.sqrt(n.children) * 3 : n.kind === "note" ? 8 + n.degree * 3 : 6;
-        pts.push(p[0], p[1], p[2], c[0], c[1], c[2], n.kind === "file" ? 0.6 : 1, size, rnd() * 6.28);
+        const size = n.kind === "root" ? 22 : n.kind === "folder" ? 13 + Math.sqrt(n.children) * 2 : n.kind === "note" ? 8 + Math.min(10, n.degree * 1.5) : 6;
+        pts.push(p[0], p[1], p[2], c[0], c[1], c[2], n.kind === "file" ? 0.7 : 0.95, size, rnd() * 6.28);
       });
       state.nodeCount = nextGraph.nodes.length;
       gl.bindBuffer(gl.ARRAY_BUFFER, nodeBuf);
       gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(pts), gl.STATIC_DRAW);
 
-      // Poussière d'étoiles en fond.
+      // Poussière d'espace : fine, plus dense près du graphe, quelques étoiles lointaines.
       const stars = [];
-      const starCount = 900;
+      const dustCount = 3400;
+      const farCount = 500;
+      const starCount = dustCount + farCount;
+      const dustBase = state.theme.dust;
       for (let i = 0; i < starCount; i++) {
         const d = randomUnit(rnd);
-        const r = 2.2 + rnd() * 5;
-        const tint = rnd() < 0.2 ? jitterColor(groupColor(Math.floor(rnd() * Math.max(1, G)), G), rnd, 0.1) : [0.8, 0.85, 1];
-        stars.push(d[0] * r, d[1] * r, d[2] * r, tint[0], tint[1], tint[2], 0.2 + rnd() * 0.5, 1.5 + rnd() * 2.5, rnd() * 6.28);
+        const far = i >= dustCount;
+        const r = far ? 4 + rnd() * 5 : 0.15 + 3.3 * Math.pow(rnd(), 1.7);
+        const tinted = rnd() < 0.18;
+        const c = tinted ? softColor(groupColor(Math.floor(rnd() * Math.max(1, G)), G), rnd) : dustBase;
+        const alpha = far ? 0.3 + rnd() * 0.4 : 0.22 + rnd() * 0.4;
+        const size = far ? 1.3 + rnd() * 1.7 : 0.9 + rnd() * 1.7;
+        stars.push(d[0] * r, d[1] * r * 0.85, d[2] * r, c[0], c[1], c[2], alpha, size, rnd() * 6.28);
       }
       state.starCount = starCount;
       gl.bindBuffer(gl.ARRAY_BUFFER, starBuf);
@@ -1009,18 +1023,20 @@ void main() {
       state.view = view;
 
       gl.viewport(0, 0, state.width, state.height);
-      gl.clearColor(0.012, 0.012, 0.02, 1);
+      gl.clearColor(state.theme.bg[0], state.theme.bg[1], state.theme.bg[2], 1);
       gl.clear(gl.COLOR_BUFFER_BIT);
       gl.disable(gl.DEPTH_TEST);
       gl.enable(gl.BLEND);
-      gl.blendFunc(gl.ONE, gl.ONE);
+      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
 
       // Étoiles.
       gl.useProgram(pointProg.p);
       setCommon(pointProg);
-      gl.uniform1f(pointProg.uniforms.uPx, state.height * 0.004);
+      gl.uniform1f(pointProg.uniforms.uPx, state.height * 0.0021);
       gl.uniform1f(pointProg.uniforms.uDim, 1);
       gl.uniform1f(pointProg.uniforms.uTwinkle, 1);
+      gl.uniform1f(pointProg.uniforms.uDrift, 1);
+      gl.uniform1f(pointProg.uniforms.uPulse, 0);
       gl.uniform1f(pointProg.uniforms.uFlat, 0);
       bindAttribs(pointProg, POINT_LAYOUT, starBuf, starHiBuf);
       gl.drawArrays(gl.POINTS, 0, state.starCount);
@@ -1040,6 +1056,8 @@ void main() {
       gl.uniform1f(pointProg.uniforms.uPx, state.height * 0.0012);
       gl.uniform1f(pointProg.uniforms.uDim, state.dim);
       gl.uniform1f(pointProg.uniforms.uTwinkle, 0);
+      gl.uniform1f(pointProg.uniforms.uDrift, 0);
+      gl.uniform1f(pointProg.uniforms.uPulse, 0.04);
       bindAttribs(pointProg, POINT_LAYOUT, nodeBuf, nodeHiBuf);
       gl.drawArrays(gl.POINTS, 0, state.nodeCount);
       disableAll(pointProg);
@@ -1094,31 +1112,31 @@ void main() {
   }
 
   const CSS = `
-.ng-root { position: relative; overflow: hidden; background: #030305; color: #e8e8f0; font-family: ui-monospace, "SF Mono", Menlo, monospace; }
+.ng-root { position: relative; overflow: hidden; background: var(--background-primary, #1e1e1e); color: var(--text-normal, #dadada); font-family: var(--font-interface, -apple-system, "Inter", system-ui, sans-serif); }
 .ng-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: grab; }
 .ng-labels { position: absolute; inset: 0; pointer-events: none; }
-.ng-label { position: absolute; left: 0; top: 0; pointer-events: auto; cursor: pointer; white-space: nowrap; font-size: 10px; letter-spacing: 0.06em; color: rgba(235,235,245,0.75); margin: 10px 0 0 10px; text-shadow: 0 0 6px #000; }
-.ng-label.ng-k-root, .ng-label.ng-k-folder { text-transform: uppercase; font-size: 9px; color: rgba(255,255,255,0.55); }
-.ng-label.ng-selected { color: #fff; font-size: 12px; }
+.ng-label { position: absolute; left: 0; top: 0; pointer-events: auto; cursor: pointer; white-space: nowrap; font-size: 11px; color: var(--text-muted, #a3a3a3); margin: 9px 0 0 9px; text-shadow: 0 0 4px var(--background-primary, #1e1e1e), 0 0 2px var(--background-primary, #1e1e1e); }
+.ng-label.ng-k-root, .ng-label.ng-k-folder { font-size: 11px; font-weight: 600; color: var(--text-normal, #dadada); }
+.ng-label.ng-selected { color: var(--text-normal, #dadada); font-size: 13px; font-weight: 600; }
 .ng-hud { position: absolute; inset: 0; pointer-events: none; }
 .ng-hud > * { pointer-events: auto; }
-.ng-head { position: absolute; left: 20px; top: 18px; }
-.ng-title { font-family: -apple-system, "Helvetica Neue", sans-serif; font-weight: 600; font-size: 22px; letter-spacing: -0.01em; }
-.ng-sub { font-size: 10px; opacity: 0.55; margin-top: 4px; letter-spacing: 0.05em; }
-.ng-legend { position: absolute; left: 20px; bottom: 20px; font-size: 10px; }
-.ng-bar { display: flex; width: 160px; height: 3px; margin-bottom: 10px; }
+.ng-head { position: absolute; left: 20px; top: 16px; }
+.ng-title { font-weight: 600; font-size: 18px; color: var(--text-normal, #dadada); }
+.ng-sub { font-size: 12px; color: var(--text-faint, #666); margin-top: 3px; }
+.ng-legend { position: absolute; left: 20px; bottom: 18px; font-size: 12px; color: var(--text-muted, #a3a3a3); }
+.ng-bar { display: flex; width: 140px; height: 2px; margin-bottom: 10px; border-radius: 2px; overflow: hidden; opacity: 0.8; }
 .ng-bar span { flex: 1; }
-.ng-legend-row { display: flex; align-items: center; gap: 8px; margin: 3px 0; opacity: 0.7; }
-.ng-legend-row i { width: 6px; height: 6px; border-radius: 50%; display: inline-block; }
-.ng-controls { position: absolute; right: 16px; top: 16px; display: flex; gap: 8px; }
-.ng-controls button, .ng-card button { font: inherit; font-size: 11px; color: #fff; background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.16); border-radius: 999px; padding: 6px 12px; cursor: pointer; backdrop-filter: blur(6px); }
-.ng-controls button:hover, .ng-card button:hover { background: rgba(255,255,255,0.16); }
-.ng-narrow .ng-controls { top: 72px; left: 20px; right: auto; }
+.ng-legend-row { display: flex; align-items: center; gap: 8px; margin: 4px 0; }
+.ng-legend-row i { width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
+.ng-controls { position: absolute; right: 16px; top: 14px; display: flex; gap: 6px; }
+.ng-controls button, .ng-card button { font: inherit; font-size: 12px; color: var(--text-normal, #dadada); background: var(--interactive-normal, #363636); border: 1px solid var(--background-modifier-border, #363636); border-radius: var(--button-radius, 6px); padding: 5px 11px; cursor: pointer; box-shadow: none; }
+.ng-controls button:hover, .ng-card button:hover { background: var(--interactive-hover, #3f3f3f); }
+.ng-narrow .ng-controls { top: 66px; left: 20px; right: auto; }
 .ng-narrow .ng-card { left: 16px; right: 16px; max-width: none; }
-.ng-card { position: absolute; right: 16px; bottom: 16px; max-width: 260px; padding: 14px 16px; border-radius: 14px; background: rgba(12,12,18,0.72); border: 1px solid rgba(255,255,255,0.1); backdrop-filter: blur(10px); opacity: 0; transform: translateY(8px); transition: opacity .25s, transform .25s; pointer-events: none; }
+.ng-card { position: absolute; right: 16px; bottom: 16px; max-width: 260px; padding: 12px 14px; border-radius: 10px; background: var(--background-secondary, #262626); border: 1px solid var(--background-modifier-border, #363636); opacity: 0; transform: translateY(6px); transition: opacity .2s, transform .2s; pointer-events: none; }
 .ng-card.ng-show { opacity: 1; transform: none; pointer-events: auto; }
-.ng-card-title { font-family: -apple-system, "Helvetica Neue", sans-serif; font-size: 15px; font-weight: 600; margin-bottom: 4px; }
-.ng-card-path { font-size: 10px; opacity: 0.55; margin-bottom: 2px; word-break: break-all; }
+.ng-card-title { font-size: 14px; font-weight: 600; margin-bottom: 4px; color: var(--text-normal, #dadada); }
+.ng-card-path { font-size: 11px; color: var(--text-muted, #a3a3a3); margin-bottom: 2px; word-break: break-all; }
 .ng-card button { margin-top: 10px; }
 `;
 

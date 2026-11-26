@@ -1,12 +1,11 @@
 # Graphe du coffre
 
-Module Obsidian qui affiche le coffre en graphe 3D : filaments courbes multicolores qui ondulent, nœuds lumineux, rotation lente, bascule 2D / 3D. Fonctionne sur ordinateur et sur mobile, en WebGL pur, sans bibliothèque.
+Module Obsidian qui affiche le coffre en graphe 3D : filaments courbes aux couleurs douces qui ondulent, poussière d’espace, rotation lente, fond du thème Obsidian, bascule 2D / 3D. Fonctionne sur ordinateur et sur mobile, en WebGL pur, sans bibliothèque.
 
 ## Lecture du graphe
 
 - Le centre blanc est le coffre. Chaque dossier de premier niveau a sa couleur (spectre arc-en-ciel) et forme une gerbe.
 - Les dossiers et les notes sont reliés par l'arborescence. Les liens `[[ ]]` entre notes sont des filaments qui traversent les gerbes.
-- Les petits filaments ondulants autour des nœuds sont décoratifs. Leur nombre augmente avec le nombre de liens de la note.
 - `Index du coffre.md` (module « Index du coffre ») est exclu.
 
 ## Utilisation
