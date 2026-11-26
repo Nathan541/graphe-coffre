@@ -982,32 +982,19 @@ void main() {
       state.legendEl = legend;
       const controls = doc.createElement("div");
       controls.className = "ng-controls";
+      // Les mêmes actions existent dans le menu « ••• » de l'onglet (utile sur mobile, où ces boutons sont masqués).
       const dimBtn = doc.createElement("button");
-      const syncDim = () => {
-        dimBtn.textContent = state.flatGoal ? "Passer en 3D" : "Passer en 2D";
-      };
-      syncDim();
-      dimBtn.addEventListener("click", () => {
-        state.flatGoal = state.flatGoal ? 0 : 1;
-        syncDim();
-        poke();
-      });
       const motionBtn = doc.createElement("button");
-      const syncMotion = () => {
+      state.syncButtons = () => {
+        dimBtn.textContent = state.flatGoal ? "Passer en 3D" : "Passer en 2D";
         motionBtn.textContent = state.motionGoal ? "Figer" : "Animer";
       };
-      syncMotion();
-      motionBtn.addEventListener("click", () => {
-        state.motionGoal = state.motionGoal ? 0 : 1;
-        state.autoRotate = !!state.motionGoal;
-        syncMotion();
-      });
+      state.syncButtons();
+      dimBtn.addEventListener("click", () => toggleFlat());
+      motionBtn.addEventListener("click", () => toggleMotion());
       const settingsBtn = doc.createElement("button");
       settingsBtn.textContent = "Réglages";
-      settingsBtn.addEventListener("click", () => {
-        state.panelOpen = !state.panelOpen;
-        state.panelEl.classList.toggle("ng-show", state.panelOpen);
-      });
+      settingsBtn.addEventListener("click", () => toggleSettings());
       controls.append(dimBtn, motionBtn, settingsBtn);
       const card = doc.createElement("div");
       card.className = "ng-card";
@@ -1017,6 +1004,21 @@ void main() {
       state.panelEl = panel;
       paintLegend();
       renderCard();
+    }
+
+    function toggleFlat() {
+      state.flatGoal = state.flatGoal ? 0 : 1;
+      if (state.syncButtons) state.syncButtons();
+      poke();
+    }
+    function toggleMotion() {
+      state.motionGoal = state.motionGoal ? 0 : 1;
+      state.autoRotate = !!state.motionGoal;
+      if (state.syncButtons) state.syncButtons();
+    }
+    function toggleSettings(open) {
+      state.panelOpen = open === undefined ? !state.panelOpen : !!open;
+      if (state.panelEl) state.panelEl.classList.toggle("ng-show", state.panelOpen);
     }
 
     function paintLegend() {
@@ -1428,6 +1430,12 @@ void main() {
     return {
       setGraph,
       select,
+      toggleFlat,
+      toggleMotion,
+      toggleSettings,
+      isFlat: () => !!state.flatGoal,
+      isMoving: () => !!state.motionGoal,
+      isSettingsOpen: () => !!state.panelOpen,
       getSettings() {
         return Object.assign({}, state.settings);
       },
@@ -1482,6 +1490,10 @@ void main() {
 .ng-controls { position: absolute; right: 16px; top: 14px; display: flex; gap: 6px; }
 .ng-controls button, .ng-card button { font: inherit; font-size: 12px; color: var(--text-normal, #dadada); background: var(--interactive-normal, #363636); border: 1px solid var(--background-modifier-border, #363636); border-radius: var(--button-radius, 6px); padding: 5px 11px; cursor: pointer; box-shadow: none; }
 .ng-controls button:hover, .ng-card button:hover { background: var(--interactive-hover, #3f3f3f); }
+.is-mobile .ng-root .ng-controls, .ng-root.ng-mobile .ng-controls { display: none; }
+.is-mobile .ng-root .ng-legend, .ng-root.ng-mobile .ng-legend { bottom: calc(104px + env(safe-area-inset-bottom, 0px)); }
+.is-mobile .ng-root .ng-card, .ng-root.ng-mobile .ng-card { bottom: calc(104px + env(safe-area-inset-bottom, 0px)); }
+.is-mobile .ng-root .ng-panel, .ng-root.ng-mobile .ng-panel { top: 72px; bottom: calc(104px + env(safe-area-inset-bottom, 0px)); max-height: none; left: 12px; right: 12px; width: auto; }
 .ng-narrow .ng-controls { top: 66px; left: 20px; right: auto; }
 .ng-narrow .ng-card { left: 16px; right: 16px; max-width: none; }
 .ng-card { position: absolute; right: 16px; bottom: 16px; max-width: 260px; padding: 12px 14px; border-radius: 10px; background: var(--background-secondary, #262626); border: 1px solid var(--background-modifier-border, #363636); opacity: 0; transform: translateY(6px); transition: opacity .2s, transform .2s; pointer-events: none; }
@@ -1563,6 +1575,16 @@ class GraphView extends obsidian.ItemView {
   async onClose() {
     if (this.graph) this.graph.destroy();
     this.graph = null;
+  }
+
+  // Menu « ••• » de l'onglet : les actions du graphe, seul accès sur mobile où les boutons sont masqués.
+  onPaneMenu(menu, source) {
+    if (super.onPaneMenu) super.onPaneMenu(menu, source);
+    const g = this.graph;
+    if (!g) return;
+    menu.addItem((item) => item.setTitle(g.isFlat() ? "Passer en 3D" : "Passer en 2D").setIcon(g.isFlat() ? "box" : "square").onClick(() => g.toggleFlat()));
+    menu.addItem((item) => item.setTitle(g.isMoving() ? "Figer" : "Animer").setIcon(g.isMoving() ? "pause" : "play").onClick(() => g.toggleMotion()));
+    menu.addItem((item) => item.setTitle("Réglages du graphe").setIcon("settings").onClick(() => g.toggleSettings(true)));
   }
   render() {
     const app = this.app;

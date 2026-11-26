@@ -198,3 +198,28 @@ test("réglages : valeurs invalides ramenées aux bornes", () => {
   assert.equal(s.legend, true);
   assert.equal(s.sphereGap, 0.02);
 });
+
+test("menu de l'onglet : actions du graphe", () => {
+  const app = fakeApp(["a.md"], {});
+  const plugin = new Plugin_(app);
+  const view = new I.GraphView({ app }, plugin);
+  const calls = [];
+  let flat = false;
+  let moving = true;
+  view.graph = {
+    isFlat: () => flat,
+    isMoving: () => moving,
+    toggleFlat: () => { calls.push("flat"); flat = !flat; },
+    toggleMotion: () => { calls.push("motion"); moving = !moving; },
+    toggleSettings: (open) => calls.push(`settings:${open}`)
+  };
+  const items = [];
+  const menu = { addItem(cb) { const it = { setTitle(t) { this.title = t; return this; }, setIcon(i) { this.icon = i; return this; }, onClick(f) { this.click = f; return this; } }; cb(it); items.push(it); return this; } };
+  view.onPaneMenu(menu, "more-options");
+  assert.deepEqual(items.map((i) => i.title), ["Passer en 2D", "Figer", "Réglages du graphe"]);
+  items.forEach((i) => i.click());
+  assert.deepEqual(calls, ["flat", "motion", "settings:true"]);
+  const again = [];
+  view.onPaneMenu({ addItem(cb) { const it = { setTitle(t) { this.title = t; return this; }, setIcon() { return this; }, onClick() { return this; } }; cb(it); again.push(it.title); return this; } }, "more-options");
+  assert.deepEqual(again, ["Passer en 3D", "Animer", "Réglages du graphe"]);
+});

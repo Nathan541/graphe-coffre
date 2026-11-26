@@ -52,6 +52,16 @@ class GraphView extends obsidian.ItemView {
     if (this.graph) this.graph.destroy();
     this.graph = null;
   }
+
+  // Menu « ••• » de l'onglet : les actions du graphe, seul accès sur mobile où les boutons sont masqués.
+  onPaneMenu(menu, source) {
+    if (super.onPaneMenu) super.onPaneMenu(menu, source);
+    const g = this.graph;
+    if (!g) return;
+    menu.addItem((item) => item.setTitle(g.isFlat() ? "Passer en 3D" : "Passer en 2D").setIcon(g.isFlat() ? "box" : "square").onClick(() => g.toggleFlat()));
+    menu.addItem((item) => item.setTitle(g.isMoving() ? "Figer" : "Animer").setIcon(g.isMoving() ? "pause" : "play").onClick(() => g.toggleMotion()));
+    menu.addItem((item) => item.setTitle("Réglages du graphe").setIcon("settings").onClick(() => g.toggleSettings(true)));
+  }
   render() {
     const app = this.app;
     const files = collectVaultFiles(app);
