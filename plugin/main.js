@@ -985,9 +985,25 @@ void main() {
       // Les mêmes actions existent dans le menu « ••• » de l'onglet (utile sur mobile, où ces boutons sont masqués).
       const dimBtn = doc.createElement("button");
       const motionBtn = doc.createElement("button");
+      // Sélecteur compact « 2D | 3D » en haut à droite (affiché sur mobile, où les boutons sont masqués).
+      const dimSwitch = doc.createElement("div");
+      dimSwitch.className = "ng-dimswitch";
+      const sw2d = doc.createElement("button");
+      sw2d.textContent = "2D";
+      const sw3d = doc.createElement("button");
+      sw3d.textContent = "3D";
+      sw2d.addEventListener("click", () => {
+        if (!state.flatGoal) toggleFlat();
+      });
+      sw3d.addEventListener("click", () => {
+        if (state.flatGoal) toggleFlat();
+      });
+      dimSwitch.append(sw2d, sw3d);
       state.syncButtons = () => {
         dimBtn.textContent = state.flatGoal ? "Passer en 3D" : "Passer en 2D";
         motionBtn.textContent = state.motionGoal ? "Figer" : "Animer";
+        sw2d.classList.toggle("ng-on", !!state.flatGoal);
+        sw3d.classList.toggle("ng-on", !state.flatGoal);
       };
       state.syncButtons();
       dimBtn.addEventListener("click", () => toggleFlat());
@@ -999,7 +1015,8 @@ void main() {
       const card = doc.createElement("div");
       card.className = "ng-card";
       const panel = buildPanel();
-      hud.append(head, legend, controls, card, panel);
+      hud.append(head, dimSwitch, legend, controls, card, panel);
+      state.headEl = head;
       state.card = card;
       state.panelEl = panel;
       paintLegend();
@@ -1295,6 +1312,25 @@ void main() {
       if (u.uFadeFar) gl.uniform1f(u.uFadeFar, (state.camDist || state.distance) + 1.6);
     }
 
+    // Sur mobile : zone libre entre l'en-tête et la légende, pour y centrer et y faire tenir le graphe.
+    let frameCount = 0;
+    function measureFreeZone() {
+      const mobile = (doc.body && doc.body.classList.contains("is-mobile")) || container.classList.contains("ng-mobile");
+      if (!mobile || !state.headEl || !state.legendEl) {
+        state.zoneShift = 0;
+        state.zoneFit = 1;
+        return;
+      }
+      const r = container.getBoundingClientRect();
+      if (r.height < 50) return;
+      const top = state.headEl.getBoundingClientRect().bottom - r.top + 12;
+      const bottom = state.settings.legend ? state.legendEl.getBoundingClientRect().top - r.top - 12 : r.height - 96;
+      const avail = Math.max(80, bottom - top);
+      const center = (top + bottom) / 2;
+      state.zoneShift = 1 - (2 * center) / r.height;
+      state.zoneFit = r.height / avail;
+    }
+
     let last = 0;
     function frame(now) {
       if (!state.running) return;
@@ -1335,12 +1371,17 @@ void main() {
       }
 
       state.proj = perspective(0.8, state.width / state.height, 0.05, 40);
+      if (frameCount++ % 15 === 0) measureFreeZone();
+      if (state.zoneShift) {
+        // Décale l'image verticalement : le centre du graphe tombe au milieu de l'espace libre.
+        for (let k = 0; k < 4; k++) state.proj[1 + 4 * k] += state.zoneShift * state.proj[3 + 4 * k];
+      }
       let view = translation(-state.target[0], -state.target[1], -state.target[2] * (1 - state.flat));
       view = mat4Multiply(rotationY(state.yaw), view);
       view = mat4Multiply(rotationX(state.pitch), view);
       // Écran en hauteur (téléphone) : on recule la caméra pour que tout le graphe tienne en largeur.
       const aspect = state.width / state.height;
-      const fit = aspect < 1 ? Math.pow(1 / aspect, 0.95) : 1;
+      const fit = Math.max(aspect < 1 ? Math.pow(1 / aspect, 0.95) : 1, state.zoneFit || 1);
       state.camDist = state.distance * fit;
       view = mat4Multiply(translation(0, 0, -state.camDist), view);
       container.classList.toggle("ng-narrow", state.width / state.dpr < 560);
@@ -1491,9 +1532,14 @@ void main() {
 .ng-controls button, .ng-card button { font: inherit; font-size: 12px; color: var(--text-normal, #dadada); background: var(--interactive-normal, #363636); border: 1px solid var(--background-modifier-border, #363636); border-radius: var(--button-radius, 6px); padding: 5px 11px; cursor: pointer; box-shadow: none; }
 .ng-controls button:hover, .ng-card button:hover { background: var(--interactive-hover, #3f3f3f); }
 .is-mobile .ng-root .ng-controls, .ng-root.ng-mobile .ng-controls { display: none; }
-.is-mobile .ng-root .ng-legend, .ng-root.ng-mobile .ng-legend { bottom: calc(104px + env(safe-area-inset-bottom, 0px)); }
-.is-mobile .ng-root .ng-card, .ng-root.ng-mobile .ng-card { bottom: calc(104px + env(safe-area-inset-bottom, 0px)); }
-.is-mobile .ng-root .ng-panel, .ng-root.ng-mobile .ng-panel { top: 72px; bottom: calc(104px + env(safe-area-inset-bottom, 0px)); max-height: none; left: 12px; right: 12px; width: auto; }
+.is-mobile .ng-root .ng-legend, .ng-root.ng-mobile .ng-legend { bottom: 96px; }
+.is-mobile .ng-root .ng-card, .ng-root.ng-mobile .ng-card { bottom: 96px; }
+.is-mobile .ng-root .ng-panel, .ng-root.ng-mobile .ng-panel { top: 72px; bottom: 96px; max-height: none; left: 12px; right: 12px; width: auto; }
+.ng-dimswitch { position: absolute; right: 16px; top: 16px; display: none; padding: 3px; gap: 2px; border-radius: 999px; background: var(--background-secondary, #242424); border: 1px solid var(--background-modifier-border, #363636); }
+.ng-dimswitch button { font: inherit; font-size: 13px; font-weight: 600; color: var(--text-muted, #a3a3a3); background: none; border: 0; border-radius: 999px; padding: 5px 12px; box-shadow: none; cursor: pointer; }
+.ng-dimswitch button.ng-on { color: var(--text-normal, #dadada); background: var(--interactive-normal, #363636); }
+.is-mobile .ng-root .ng-dimswitch, .ng-root.ng-mobile .ng-dimswitch { display: flex; }
+.is-mobile .ng-root .ng-head, .ng-root.ng-mobile .ng-head { right: 120px; }
 .ng-narrow .ng-controls { top: 66px; left: 20px; right: auto; }
 .ng-narrow .ng-card { left: 16px; right: 16px; max-width: none; }
 .ng-card { position: absolute; right: 16px; bottom: 16px; max-width: 260px; padding: 12px 14px; border-radius: 10px; background: var(--background-secondary, #262626); border: 1px solid var(--background-modifier-border, #363636); opacity: 0; transform: translateY(6px); transition: opacity .2s, transform .2s; pointer-events: none; }

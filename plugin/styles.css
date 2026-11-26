@@ -26,9 +26,14 @@
 .ng-controls button, .ng-card button { font: inherit; font-size: 12px; color: var(--text-normal, #dadada); background: var(--interactive-normal, #363636); border: 1px solid var(--background-modifier-border, #363636); border-radius: var(--button-radius, 6px); padding: 5px 11px; cursor: pointer; box-shadow: none; }
 .ng-controls button:hover, .ng-card button:hover { background: var(--interactive-hover, #3f3f3f); }
 .is-mobile .ng-root .ng-controls, .ng-root.ng-mobile .ng-controls { display: none; }
-.is-mobile .ng-root .ng-legend, .ng-root.ng-mobile .ng-legend { bottom: calc(104px + env(safe-area-inset-bottom, 0px)); }
-.is-mobile .ng-root .ng-card, .ng-root.ng-mobile .ng-card { bottom: calc(104px + env(safe-area-inset-bottom, 0px)); }
-.is-mobile .ng-root .ng-panel, .ng-root.ng-mobile .ng-panel { top: 72px; bottom: calc(104px + env(safe-area-inset-bottom, 0px)); max-height: none; left: 12px; right: 12px; width: auto; }
+.is-mobile .ng-root .ng-legend, .ng-root.ng-mobile .ng-legend { bottom: 96px; }
+.is-mobile .ng-root .ng-card, .ng-root.ng-mobile .ng-card { bottom: 96px; }
+.is-mobile .ng-root .ng-panel, .ng-root.ng-mobile .ng-panel { top: 72px; bottom: 96px; max-height: none; left: 12px; right: 12px; width: auto; }
+.ng-dimswitch { position: absolute; right: 16px; top: 16px; display: none; padding: 3px; gap: 2px; border-radius: 999px; background: var(--background-secondary, #242424); border: 1px solid var(--background-modifier-border, #363636); }
+.ng-dimswitch button { font: inherit; font-size: 13px; font-weight: 600; color: var(--text-muted, #a3a3a3); background: none; border: 0; border-radius: 999px; padding: 5px 12px; box-shadow: none; cursor: pointer; }
+.ng-dimswitch button.ng-on { color: var(--text-normal, #dadada); background: var(--interactive-normal, #363636); }
+.is-mobile .ng-root .ng-dimswitch, .ng-root.ng-mobile .ng-dimswitch { display: flex; }
+.is-mobile .ng-root .ng-head, .ng-root.ng-mobile .ng-head { right: 120px; }
 .ng-narrow .ng-controls { top: 66px; left: 20px; right: auto; }
 .ng-narrow .ng-card { left: 16px; right: 16px; max-width: none; }
 .ng-card { position: absolute; right: 16px; bottom: 16px; max-width: 260px; padding: 12px 14px; border-radius: 10px; background: var(--background-secondary, #262626); border: 1px solid var(--background-modifier-border, #363636); opacity: 0; transform: translateY(6px); transition: opacity .2s, transform .2s; pointer-events: none; }
