@@ -286,3 +286,22 @@ test("dossiers vides : un point chacun, rattaché à son dossier parent", () => 
   assert.ok(!g.nodes.some((n) => n.path === "2 Domaines/Casquette/_"));
   assert.equal(g.nodes.filter((n) => n.kind === "note").length, 1);
 });
+
+test("graphe → explorateur : le dossier touché est révélé et déplié", () => {
+  const app = fakeApp(["P/A/x.md"], {});
+  const plugin = new Plugin_(app);
+  const calls = [];
+  const folder = { path: "P/A", children: [] };
+  app.vault.getAbstractFileByPath = (p) => (p === "P/A" ? folder : null);
+  const item = { setCollapsed: (c) => calls.push(`collapsed:${c}`), selfEl: { scrollIntoView: () => calls.push("scroll") } };
+  const explorer = {
+    revealInFolder: (f) => calls.push(`reveal:${f.path}`),
+    fileItems: { "P/A": item, P: { setCollapsed: (c) => calls.push(`parent:${c}`) } },
+    tree: { setFocusedItem: () => calls.push("focus") }
+  };
+  app.workspace.leftSplit = { collapsed: true, expand: () => calls.push("expand") };
+  app.workspace.getLeavesOfType = (t) => (t === "file-explorer" ? [{ view: explorer }] : []);
+  assert.equal(plugin.revealFolder("P/A"), true);
+  assert.deepEqual(calls, ["expand", "reveal:P/A", "parent:false", "collapsed:false", "focus", "scroll"]);
+  assert.equal(plugin.revealFolder("absent"), false);
+});

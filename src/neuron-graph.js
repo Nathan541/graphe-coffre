@@ -635,7 +635,7 @@ void main() {
   // Scène complète
   // ---------------------------------------------------------------------------
   function createNeuronGraph(container, graph, options) {
-    const opts = Object.assign({ seed: 1, onOpen: null, onSettingsChange: null, title: "", subtitle: "", settings: null }, options || {});
+    const opts = Object.assign({ seed: 1, onOpen: null, onFolder: null, onSettingsChange: null, title: "", subtitle: "", settings: null }, options || {});
     const doc = container.ownerDocument || document;
     const win = doc.defaultView || window;
     container.classList.add("ng-root");
@@ -911,7 +911,8 @@ void main() {
         }
         el.addEventListener("click", (ev) => {
           ev.stopPropagation();
-          if (state.selected === i && opts.onOpen && n.path && n.kind !== "folder") opts.onOpen(n);
+          if (n.kind === "folder") pickFolder(i);
+          else if (state.selected === i && opts.onOpen && n.path) opts.onOpen(n);
           else select(i);
         });
         labelsLayer.appendChild(el);
@@ -1290,6 +1291,13 @@ void main() {
         card.appendChild(open);
       }
     }
+    // Toucher un point-dossier : focus sur ce dossier et ses fichiers, et signalement à l'hôte
+    // (le module Obsidian révèle alors le dossier dans l'explorateur de fichiers).
+    function pickFolder(i) {
+      const n = state.graph.nodes[i];
+      focusFolder(n.path, true);
+      if (opts.onFolder) opts.onFolder(n);
+    }
     function select(i) {
       // Toucher le vide, ou un nœud hors du dossier mis en avant : le focus est levé.
       if (state.focusSet && (i < 0 || !state.focusSet.has(i))) {
@@ -1395,7 +1403,8 @@ void main() {
       if (pointers.size < 2) pinch = null;
       if (drag && !drag.moved) {
         const i = pick(drag.x, drag.y);
-        if (i >= 0 && i === state.selected && opts.onOpen) {
+        if (i >= 0 && state.graph.nodes[i].kind === "folder") pickFolder(i);
+        else if (i >= 0 && i === state.selected && opts.onOpen) {
           const n = state.graph.nodes[i];
           if (n.kind === "note" || n.kind === "file") opts.onOpen(n);
         } else select(i);

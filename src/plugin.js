@@ -85,7 +85,8 @@ class GraphView extends obsidian.ItemView {
       title: name,
       settings: this.plugin.settings,
       onSettingsChange: (next) => this.plugin.saveSettings(next),
-      onOpen: (node) => this.plugin.openPath(node.path)
+      onOpen: (node) => this.plugin.openPath(node.path),
+      onFolder: (node) => this.plugin.revealFolder(node.path)
     });
   }
 }
@@ -146,6 +147,35 @@ class GrapheCoffrePlugin extends obsidian.Plugin {
       }
       await new Promise((resolve) => window.setTimeout(resolve, 50));
     }
+  }
+
+  // Graphe → explorateur : déplie les parents et le dossier, le met en évidence et y fait défiler.
+  // Aucun clic n'est simulé dans l'explorateur, donc pas d'aller-retour avec onExplorerClick.
+  revealFolder(path) {
+    const ws = this.app.workspace;
+    const folder = this.app.vault.getAbstractFileByPath(path);
+    const leaf = ws.getLeavesOfType("file-explorer")[0];
+    if (!folder || !leaf || !leaf.view) return false;
+    const view = leaf.view;
+    const isMobile = obsidian.Platform && obsidian.Platform.isMobile;
+    // Sur ordinateur, la barre latérale masquée est rouverte. Sur mobile, le tiroir resterait par-dessus
+    // le graphe : l'explorateur est seulement préparé, prêt quand on l'ouvre.
+    if (!isMobile && ws.leftSplit && ws.leftSplit.collapsed && ws.leftSplit.expand) ws.leftSplit.expand();
+    // revealInFolder ouvrirait le tiroir sur mobile : là, les parents sont dépliés un à un.
+    if (!isMobile && typeof view.revealInFolder === "function") view.revealInFolder(folder);
+    const parts = path.split("/");
+    for (let k = 1; k < parts.length; k++) {
+      const parent = view.fileItems && view.fileItems[parts.slice(0, k).join("/")];
+      if (parent && typeof parent.setCollapsed === "function") parent.setCollapsed(false);
+    }
+    const item = view.fileItems && view.fileItems[path];
+    if (item) {
+      if (typeof item.setCollapsed === "function") item.setCollapsed(false);
+      if (view.tree && typeof view.tree.setFocusedItem === "function") view.tree.setFocusedItem(item, true);
+      const el = item.selfEl;
+      if (el && el.scrollIntoView) el.scrollIntoView({ block: "center" });
+    }
+    return true;
   }
 
   visibleGraphViews() {
