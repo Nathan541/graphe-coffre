@@ -950,14 +950,15 @@ void main() {
       if (state.focusSet) {
         if (!inFocus(i)) return false;
         if (state.settings.labels === "aucune") return false;
-        if ((n.kind === "folder" && n.parent === 0) || i === state.focusAnchor) return true;
+        if (n.kind === "folder" || i === state.focusAnchor) return true;
         return state.settings.labels === "toutes" || (state.focusCount || 0) <= 12;
       }
       const mode = state.settings.labels;
       if (mode === "aucune") return false;
       if (n.kind === "root") return false;
       if (mode === "toutes") return true;
-      return n.kind === "folder" && n.parent === 0;
+      // « Dossiers » : tous les dossiers, sous-dossiers compris, gardent leur nom à côté de leur point.
+      return n.kind === "folder";
     }
 
     // --- Interface ---
