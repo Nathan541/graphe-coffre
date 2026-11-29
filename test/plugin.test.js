@@ -340,3 +340,14 @@ test("Échap depuis l'explorateur pendant un focus dossier : vue par défaut", a
   plugin.onKeyDown(key(false));
   assert.deepEqual(calls, ["reset"], "clavier dans une note : ignoré");
 });
+
+test("réglages : apparition des noms par niveau", () => {
+  const NG = I.NeuronGraph;
+  assert.deepEqual(NG.sanitizeSettings({}).labelReveal, [0.5, 1, 1.6, 2.4]);
+  assert.deepEqual(NG.sanitizeSettings({ labelReveal: [0.1, 2, 9, 3] }).labelReveal, [0.5, 2, 4, 3]);
+  assert.deepEqual(NG.sanitizeSettings({ labelReveal: [1, 2] }).labelReveal, [0.5, 1, 1.6, 2.4]);
+  assert.deepEqual(NG.sanitizeSettings({ labelReveal: [1, "a", 2, 3] }).labelReveal, [0.5, 1, 1.6, 2.4]);
+  const a = NG.sanitizeSettings({});
+  a.labelReveal[0] = 3;
+  assert.equal(NG.DEFAULT_SETTINGS.labelReveal[0], 0.5, "valeurs par défaut non modifiées");
+});

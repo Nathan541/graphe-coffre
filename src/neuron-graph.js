@@ -100,6 +100,9 @@
     sphere: true,
     sphereGap: 0.6,
     labels: "dossiers",
+    // Zoom à partir duquel les noms de chaque niveau apparaissent (niveaux 1, 2, 3, 4 et plus).
+    // ×1 = vue de départ ; ×0,5 = toujours visibles ; ×4 = seulement en zoomant fort.
+    labelReveal: [0.5, 1, 1.6, 2.4],
     legend: true
   };
   const SETTINGS_SCHEMA = [
@@ -122,7 +125,8 @@
       section: "Nœuds",
       items: [
         { key: "nodeSize", label: "Taille", type: "slider", min: 0.4, max: 2.5, step: 0.1 },
-        { key: "labels", label: "Noms affichés", type: "select", options: [["dossiers", "Dossiers"], ["toutes", "Toutes les notes"], ["aucune", "Aucun"]] }
+        { key: "labels", label: "Noms affichés", type: "select", options: [["dossiers", "Dossiers"], ["toutes", "Toutes les notes"], ["aucune", "Aucun"]] },
+        { key: "labelReveal", label: "Apparition des noms par niveau", type: "reveal", min: 0.5, max: 4, levels: ["1", "2", "3", "4+"] }
       ]
     },
     {
@@ -143,12 +147,16 @@
   function sanitizeSettings(input) {
     const out = Object.assign({}, DEFAULT_SETTINGS);
     if (!input || typeof input !== "object") return out;
+    out.labelReveal = DEFAULT_SETTINGS.labelReveal.slice();
     for (const sec of SETTINGS_SCHEMA) {
       for (const item of sec.items) {
         const v = input[item.key];
         if (item.type === "slider" && typeof v === "number" && Number.isFinite(v)) out[item.key] = Math.min(item.max, Math.max(item.min, v));
         else if (item.type === "select" && item.options.some((o) => o[0] === v)) out[item.key] = v;
         else if (item.type === "toggle" && typeof v === "boolean") out[item.key] = v;
+        else if (item.type === "reveal" && Array.isArray(v) && v.length === item.levels.length && v.every((x) => typeof x === "number" && Number.isFinite(x))) {
+          out[item.key] = v.map((x) => Math.min(item.max, Math.max(item.min, x)));
+        }
       }
     }
     return out;
@@ -965,6 +973,20 @@ void main() {
       });
       state.anchors = anchors;
     }
+    // Zoom effectif d'un nom (×1 à la vue de départ) comparé au seuil de son niveau ; fondu sur
+    // les 15 % qui précèdent le seuil.
+    function revealAlpha(i, ownDepth, groupDepth, fit) {
+      const n = state.graph.nodes[i];
+      const levels = state.settings.labelReveal || DEFAULT_SETTINGS.labelReveal;
+      const level = n.kind === "folder" && n.parent === 0 ? 1 : labelLevel(n);
+      const threshold = levels[Math.min(levels.length, level) - 1];
+      const depth = groupDepth.get(n.group) || ownDepth;
+      const zoom = (NUM_REF_DEPTH * fit) / Math.max(0.05, depth);
+      const t = (zoom / threshold - 0.85) / 0.15;
+      if (t >= 1) return 1;
+      if (t <= 0) return 0;
+      return t * t * (3 - 2 * t);
+    }
     function labelVisible(i) {
       const n = state.graph.nodes[i];
       if (state.selected >= 0) return i === state.selected || state.neighbors[state.selected].has(i);
@@ -1222,10 +1244,9 @@ void main() {
       if (!panel || !state.panelOpen) return;
       const body = panel.querySelector(".ng-panel-body");
       if (!body) return;
-      panel.classList.remove("ng-tight", "ng-tighter");
+      panel.classList.remove("ng-tight", "ng-tighter", "ng-tightest");
       const over = () => body.scrollHeight > body.clientHeight + 1;
-      if (over()) panel.classList.add("ng-tight");
-      if (over()) panel.classList.add("ng-tighter");
+      for (const level of ["ng-tight", "ng-tighter", "ng-tightest"]) if (over()) panel.classList.add(level);
     }
 
     function paintLegend() {
@@ -1336,6 +1357,8 @@ void main() {
               }
               sel.addEventListener("change", () => applySettings({ [item.key]: sel.value }));
               row.appendChild(sel);
+            } else if (item.type === "reveal") {
+              row.appendChild(buildRevealChart(item, name));
             } else if (item.type === "toggle") {
               const box = doc.createElement("input");
               box.type = "checkbox";
@@ -1363,6 +1386,127 @@ void main() {
       };
       fill();
       return panel;
+    }
+    // Graphique « Apparition des noms par niveau » : un point par niveau (1, 2, 3, 4+), à faire
+    // glisser verticalement. Plus il est haut, plus il faut zoomer pour voir ces noms. Échelle
+    // logarithmique de ×0,5 à ×4. Chaque point est un curseur accessible (flèches, Origine, Fin).
+    function buildRevealChart(item, nameEl) {
+      const NS = "http://www.w3.org/2000/svg";
+      const W = 300;
+      const H = 104;
+      const X0 = 40;
+      const X1 = W - 14;
+      const Y0 = 16;
+      const Y1 = H - 22;
+      const lmin = Math.log(item.min);
+      const lmax = Math.log(item.max);
+      const yOf = (v) => Y0 + (1 - (Math.log(v) - lmin) / (lmax - lmin)) * (Y1 - Y0);
+      const vOf = (y) => Math.exp(lmin + (1 - (Math.min(Y1, Math.max(Y0, y)) - Y0) / (Y1 - Y0)) * (lmax - lmin));
+      // Les points commencent un peu après l'axe pour que leur valeur ne touche pas les graduations.
+      const xOf = (k) => X0 + 18 + (k * (X1 - 16 - X0 - 18)) / (item.levels.length - 1);
+      const fmt = (v) => `×${(Math.round(v * 10) / 10).toFixed(1).replace(".", ",")}`;
+      const el = (tag, attrs) => {
+        const e = doc.createElementNS(NS, tag);
+        for (const [k, v] of Object.entries(attrs || {})) e.setAttribute(k, String(v));
+        return e;
+      };
+      nameEl.removeAttribute("for");
+      nameEl.id = `${uid}-reveal-name`;
+      const wrap = doc.createElement("div");
+      wrap.className = "ng-reveal";
+      const svg = el("svg", { viewBox: `0 0 ${W} ${H}`, class: "ng-reveal-chart", role: "group", "aria-labelledby": nameEl.id, "aria-describedby": `${uid}-reveal-help` });
+      // Grille : ×0,5 (toujours), ×1 (vue de départ), ×2, ×4.
+      for (const g of [0.5, 1, 2, 4]) {
+        const y = yOf(g);
+        svg.appendChild(el("line", { x1: X0 - 4, x2: X1, y1: y, y2: y, class: g === 1 ? "ng-reveal-ref" : "ng-reveal-grid" }));
+        const t = el("text", { x: X0 - 8, y: y + 3.5, class: "ng-reveal-axis", "text-anchor": "end", "aria-hidden": "true" });
+        t.textContent = g === 0.5 ? "×0,5" : `×${g}`;
+        svg.appendChild(t);
+      }
+      const ref = el("text", { x: X1, y: yOf(1) + 11, class: "ng-reveal-axis", "text-anchor": "end", "aria-hidden": "true" });
+      ref.textContent = "vue de départ";
+      svg.appendChild(ref);
+      item.levels.forEach((lv, k) => {
+        const t = el("text", { x: xOf(k), y: H - 6, class: "ng-reveal-axis", "text-anchor": "middle", "aria-hidden": "true" });
+        t.textContent = `Niv. ${lv}`;
+        svg.appendChild(t);
+      });
+      const line = el("polyline", { class: "ng-reveal-line", fill: "none" });
+      svg.appendChild(line);
+      const values = (state.settings[item.key] || DEFAULT_SETTINGS[item.key]).slice();
+      const points = item.levels.map((lv, k) => {
+        const g = el("g", { class: "ng-reveal-point", tabindex: 0, role: "slider", "aria-orientation": "vertical", "aria-label": `Niveau ${lv}`, "aria-valuemin": item.min, "aria-valuemax": item.max });
+        const hit = el("circle", { r: 14, class: "ng-reveal-hit" });
+        const dot = el("circle", { r: 6, class: "ng-reveal-dot" });
+        const label = el("text", { class: "ng-reveal-value", "text-anchor": "middle", "aria-hidden": "true" });
+        g.append(hit, dot, label);
+        svg.appendChild(g);
+        return { g, hit, dot, label };
+      });
+      const draw = () => {
+        line.setAttribute("points", values.map((v, k) => `${xOf(k).toFixed(1)},${yOf(v).toFixed(1)}`).join(" "));
+        points.forEach((p, k) => {
+          const x = xOf(k);
+          const y = yOf(values[k]);
+          for (const c of [p.hit, p.dot]) {
+            c.setAttribute("cx", x.toFixed(1));
+            c.setAttribute("cy", y.toFixed(1));
+          }
+          p.label.setAttribute("x", x.toFixed(1));
+          p.label.setAttribute("y", (y - 10).toFixed(1));
+          p.label.textContent = fmt(values[k]);
+          p.g.setAttribute("aria-valuenow", values[k].toFixed(2));
+          const when = values[k] <= item.min + 0.001 ? "toujours visibles" : `visibles à partir d'un zoom ${fmt(values[k])}, la vue de départ valant ×1`;
+          p.g.setAttribute("aria-valuetext", `Noms de niveau ${item.levels[k]} : ${when}`);
+        });
+      };
+      const commit = () => {
+        draw();
+        applySettings({ [item.key]: values.slice() });
+      };
+      const set = (k, v) => {
+        values[k] = Math.min(item.max, Math.max(item.min, v));
+        commit();
+      };
+      points.forEach((p, k) => {
+        p.g.addEventListener("keydown", (ev) => {
+          const v = values[k];
+          const steps = { ArrowUp: v * 1.1, ArrowRight: v * 1.1, ArrowDown: v / 1.1, ArrowLeft: v / 1.1, PageUp: v * 1.5, PageDown: v / 1.5, Home: item.min, End: item.max };
+          if (!(ev.key in steps)) return;
+          ev.preventDefault();
+          set(k, steps[ev.key]);
+        });
+        p.g.addEventListener("pointerdown", (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          p.g.focus({ preventScroll: true });
+          p.g.setPointerCapture?.(ev.pointerId);
+          p.g.classList.add("ng-dragging");
+          const move = (e) => {
+            const r = svg.getBoundingClientRect();
+            // viewBox conservé en proportions : on convertit la position verticale en unités du SVG.
+            const scale = Math.min(r.width / W, r.height / H) || 1;
+            const offY = (r.height - H * scale) / 2;
+            set(k, vOf((e.clientY - r.top - offY) / scale));
+          };
+          const up = () => {
+            p.g.classList.remove("ng-dragging");
+            p.g.removeEventListener("pointermove", move);
+            p.g.removeEventListener("pointerup", up);
+            p.g.removeEventListener("pointercancel", up);
+          };
+          p.g.addEventListener("pointermove", move);
+          p.g.addEventListener("pointerup", up);
+          p.g.addEventListener("pointercancel", up);
+        });
+      });
+      draw();
+      const help = doc.createElement("div");
+      help.className = "ng-reveal-help";
+      help.id = `${uid}-reveal-help`;
+      help.textContent = "Plus un point est haut, plus il faut zoomer pour voir les noms de ce niveau.";
+      wrap.append(svg, help);
+      return wrap;
     }
     function renderCard() {
       const card = state.card;
@@ -1732,6 +1876,7 @@ void main() {
       // Profondeur de référence par gerbe : celle du numéro de son dossier de premier niveau. Tous
       // les noms d'une gerbe grossissent ensemble, la hiérarchie des tailles reste donc intacte.
       const nodes = state.graph.nodes;
+      const fit = state.camDist && state.distance ? state.camDist / state.distance : 1;
       const groupDepth = new Map();
       for (let k = 0; k < nodes.length; k++) {
         const n = nodes[k];
@@ -1770,6 +1915,16 @@ void main() {
         const size = `${px.toFixed(1)}px`;
         if (el.style.fontSize !== size) el.style.fontSize = size;
         el.classList.toggle("ng-selected", i === state.selected);
+        // Apparition par niveau : le nom se montre en fondu une fois le zoom de son niveau atteint.
+        // Sélection, survol et dossier mis en avant restent toujours nommés.
+        const forced = state.selected >= 0 || i === state.hover || i === state.focusAnchor;
+        const alpha = forced ? 1 : revealAlpha(i, c[3], groupDepth, fit);
+        if (alpha <= 0.01) {
+          el.style.display = "none";
+          continue;
+        }
+        const op = alpha >= 0.99 ? "" : alpha.toFixed(2);
+        if (el.style.opacity !== op) el.style.opacity = op;
       }
     }
 
@@ -1883,6 +2038,25 @@ void main() {
 .ng-row-slider .ng-row-value { grid-column: 3; grid-row: 1; }
 .ng-row-name { grid-column: 1; grid-row: 1; }
 .ng-row-toggle input { grid-column: 3; justify-self: end; }
+.ng-row-reveal { grid-template-rows: auto auto; row-gap: 2px; padding-top: 4px; }
+.ng-row-reveal .ng-row-name { grid-column: 1 / -1; cursor: default; }
+.ng-reveal { grid-column: 1 / -1; }
+.ng-reveal-chart { display: block; width: 100%; height: 104px; overflow: visible; touch-action: none; }
+.ng-reveal-grid { stroke: #3a3a3a; stroke-width: 1; }
+.ng-reveal-ref { stroke: #7a7a7a; stroke-width: 1; stroke-dasharray: 3 3; }
+.ng-reveal-axis { font-size: 9.5px; fill: var(--text-muted, #a3a3a3); font-variant-numeric: tabular-nums; }
+.ng-reveal-line { stroke: var(--interactive-accent, #8a5cf5); stroke-width: 2; stroke-linejoin: round; }
+.ng-reveal-hit { fill: transparent; }
+.ng-reveal-dot { fill: #ffffff; stroke: var(--interactive-accent, #8a5cf5); stroke-width: 2; }
+.ng-reveal-value { font-size: 10px; font-weight: 600; fill: var(--text-normal, #dadada); font-variant-numeric: tabular-nums; pointer-events: none; }
+.ng-reveal-point { cursor: ns-resize; outline: none; }
+.ng-reveal-point:focus-visible .ng-reveal-dot, .ng-reveal-point.ng-dragging .ng-reveal-dot { stroke-width: 3; r: 7.5px; }
+.ng-reveal-point:focus-visible .ng-reveal-hit { stroke: var(--interactive-accent, #8a5cf5); stroke-width: 2; }
+.ng-reveal-help { font-size: 11px; line-height: 1.3; color: var(--text-muted, #a3a3a3); margin: 0 0 2px; }
+.ng-panel.ng-tighter .ng-reveal-help { display: none; }
+/* Dernier niveau : les titres de section ne sont plus affichés (toujours lus par les lecteurs d'écran). */
+.ng-root .ng-panel.ng-tightest .ng-panel-section { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+.ng-panel.ng-tightest .ng-panel-group + .ng-panel-group { border-top: 1px solid #3a3a3a; margin-top: 3px; padding-top: 3px; }
 /* Curseur : la piste occupe toute la hauteur de la poignée, la ligne est dessinée au milieu en
    arrière-plan ; la poignée n'a donc aucun décalage à compenser et reste centrée sur la ligne. */
 .ng-root .ng-panel input[type=range] { -webkit-appearance: none; appearance: none; display: block; align-self: center; width: 100%; height: 30px; margin: 0; padding: 0; background: transparent; border: 0; border-radius: 0; box-shadow: none; cursor: pointer; --ng-track: #7a7a7a; --ng-accent: var(--interactive-accent, #8a5cf5); --ng-thumb: 16px; }
@@ -1928,7 +2102,11 @@ void main() {
   .ng-root .ng-panel.ng-tighter input[type=range] { height: 30px; --ng-thumb: 22px; }
   .ng-root .ng-panel.ng-tighter select { height: 28px; font-size: 13px; }
   .ng-root .ng-panel.ng-tighter .ng-panel-reset { height: 32px; }
+  .ng-panel.ng-tightest .ng-row { min-height: 28px; }
+  .ng-root .ng-panel.ng-tightest input[type=range] { height: 28px; --ng-thumb: 20px; }
+  .ng-root .ng-panel.ng-tightest select { height: 26px; }
   .ng-legend-row { min-height: 32px; }
+  .ng-reveal-hit { r: 20px; }
 }
 .ng-narrow .ng-panel { left: 12px; right: 12px; width: auto; top: 12px; bottom: auto; max-height: calc(100% - 24px); }
 .is-mobile .ng-root .ng-panel, .ng-root.ng-mobile .ng-panel { top: 12px; bottom: auto; max-height: calc(100% - 108px); left: 12px; right: 12px; width: auto; }
