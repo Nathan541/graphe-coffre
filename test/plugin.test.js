@@ -228,7 +228,7 @@ test("menu de l'onglet : actions du graphe", () => {
   assert.deepEqual(again, ["Passer en 3D", "Animer", "Réglages du graphe"]);
 });
 
-test("clic sur un dossier de l'explorateur : focus transmis au graphe ouvert", async () => {
+test("explorateur : dossier → focus, vide → vue d'ensemble, graphe ramené si caché", async () => {
   globalThis.document = globalThis.document || {};
   const app = fakeApp(["P/A/x.md"], {});
   const plugin = new Plugin_(app);
@@ -243,20 +243,26 @@ test("clic sur un dossier de l'explorateur : focus transmis au graphe ouvert", a
     revealed++;
     return { view };
   };
-  const click = (path, extra) => ({
-    target: { closest: (sel) => (sel === ".nav-folder-title" ? { getAttribute: () => path } : extra && sel.includes(extra) ? {} : null) }
+  // hits : sélecteurs qui trouvent un ancêtre ; folder : chemin du dossier cliqué.
+  const click = (hits, folder) => ({
+    target: {
+      closest: (sel) => {
+        if (sel === ".nav-folder-title") return folder ? { getAttribute: () => folder } : null;
+        return hits.some((h) => sel.includes(h)) ? {} : null;
+      }
+    }
   });
-  // Graphe caché : il est ramené au premier plan et le focus est forcé.
-  await plugin.onExplorerClick(click("P/A"));
-  assert.equal(revealed, 1);
-  // Graphe visible : simple bascule, sans réouverture.
+  const inExplorer = ".nav-files-container";
+  await plugin.onExplorerClick(click([inExplorer, ".tree-item-self"], "P/A"));
+  assert.equal(revealed, 1, "graphe caché : ramené au premier plan");
   view.contentEl = { clientWidth: 300, clientHeight: 300 };
-  await plugin.onExplorerClick(click("P/A"));
+  await plugin.onExplorerClick(click([inExplorer, ".tree-item-self"], "P/A"));
+  await plugin.onExplorerClick(click([inExplorer]));
+  await plugin.onExplorerClick(click([inExplorer, ".tree-item-self", ".nav-file-title"]));
+  await plugin.onExplorerClick(click([inExplorer, ".collapse-icon"], "P/A"));
+  await plugin.onExplorerClick(click([], "P/A"));
   assert.equal(revealed, 1);
-  await plugin.onExplorerClick(click("P/A", ".nav-folder-collapse-indicator"));
-  await plugin.onExplorerClick(click("/"));
-  await plugin.onExplorerClick({ target: { closest: () => null } });
-  assert.deepEqual(calls, [["P/A", true], ["P/A", false], ["", false]]);
+  assert.deepEqual(calls, [["P/A", true], ["P/A", true], ["", true]]);
   assert.equal(plugin._dom[0].type, "click");
   plugin.onunload();
 });

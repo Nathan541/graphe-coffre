@@ -110,29 +110,28 @@ class GrapheCoffrePlugin extends obsidian.Plugin {
     if (typeof document !== "undefined") this.registerDomEvent(document, "click", (ev) => this.onExplorerClick(ev), true);
   }
 
-  // Clic sur un dossier : le graphe s'ouvre (ou revient au premier plan) centré sur ce dossier.
-  // La flèche qui déplie ou replie le dossier garde son seul rôle.
+  // Explorateur de fichiers :
+  // - clic sur un dossier : le graphe s'ouvre (ou revient au premier plan) centré sur ce dossier ;
+  // - clic dans le vide de l'explorateur, hors de tout dossier ou fichier : vue d'ensemble du coffre.
+  // La flèche qui déplie ou replie un dossier, et les fichiers, gardent leur seul rôle.
   onExplorerClick(ev) {
     const target = ev.target;
     if (!target || !target.closest) return;
+    const explorer = target.closest(".nav-files-container");
+    if (!explorer) return;
     if (target.closest(".nav-folder-collapse-indicator, .collapse-icon")) return;
     const title = target.closest(".nav-folder-title");
-    if (!title) return;
-    const path = title.getAttribute("data-path");
-    // La racine du coffre (« / ») n'est pas un dossier du graphe : elle ramène à la vue d'ensemble.
-    if (!path || path === "/") {
-      this.focusFolder("");
-      return;
-    }
-    return this.showFolder(path);
+    const path = title ? title.getAttribute("data-path") : null;
+    if (title && path && path !== "/") return this.showFolder(path);
+    if (title || !target.closest(".tree-item-self, .nav-file-title")) return this.showFolder("");
   }
 
-  // Graphe déjà visible : un second clic sur le même dossier annule le focus. Sinon le graphe est
-  // ouvert ou ramené au premier plan, et le focus est toujours appliqué.
+  // Ouvre ou ramène le graphe, puis applique le focus (chemin vide : vue d'ensemble). Un second
+  // clic sur le même dossier garde le focus.
   async showFolder(path) {
     const visible = this.visibleGraphViews();
     if (visible.length > 0) {
-      for (const view of visible) view.graph.focusFolder(path);
+      for (const view of visible) view.graph.focusFolder(path, true);
       return;
     }
     const leaf = await this.activateView();
@@ -160,12 +159,6 @@ class GrapheCoffrePlugin extends obsidian.Plugin {
     return out;
   }
 
-  focusFolder(path) {
-    for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE)) {
-      const view = leaf.view;
-      if (view instanceof GraphView && view.graph && view.graph.focusFolder) view.graph.focusFolder(path);
-    }
-  }
 
   onunload() {
     if (this.timer !== null) window.clearTimeout(this.timer);
