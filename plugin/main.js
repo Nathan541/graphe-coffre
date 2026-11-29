@@ -1141,16 +1141,17 @@ void main() {
     }
     // Focus sur un dossier du coffre (sous-dossiers compris), par son chemin. Le même chemin une
     // seconde fois, ou un chemin vide ou inconnu, revient à la vue d'ensemble.
-    function focusFolder(path) {
+    // force : focus garanti (pas d'annulation si ce dossier est déjà mis en avant).
+    function focusFolder(path, force) {
       const nodes = state.graph.nodes;
       const fi = path ? nodes.findIndex((n) => n.kind === "folder" && n.path === path) : -1;
       if (fi < 0) return setFocus(null);
       if (nodes[fi].parent === 0) {
         const gi = nodes[fi].group;
-        return focusGroup(state.focusGroup === gi ? -1 : gi);
+        return focusGroup(state.focusGroup === gi && !force ? -1 : gi);
       }
       const key = `dir:${path}`;
-      if (state.focusKey === key) return setFocus(null);
+      if (state.focusKey === key && !force) return setFocus(null);
       const set = new Set();
       const prefix = `${path}/`;
       for (let i = 0; i < nodes.length; i++) if (nodes[i].path === path || nodes[i].path.startsWith(prefix)) set.add(i);
@@ -1847,13 +1848,54 @@ class GrapheCoffrePlugin extends obsidian.Plugin {
     if (typeof document !== "undefined") this.registerDomEvent(document, "click", (ev) => this.onExplorerClick(ev), true);
   }
 
+  // Clic sur un dossier : le graphe s'ouvre (ou revient au premier plan) centré sur ce dossier.
+  // La flèche qui déplie ou replie le dossier garde son seul rôle.
   onExplorerClick(ev) {
     const target = ev.target;
-    const title = target && target.closest ? target.closest(".nav-folder-title") : null;
+    if (!target || !target.closest) return;
+    if (target.closest(".nav-folder-collapse-indicator, .collapse-icon")) return;
+    const title = target.closest(".nav-folder-title");
     if (!title) return;
     const path = title.getAttribute("data-path");
     // La racine du coffre (« / ») n'est pas un dossier du graphe : elle ramène à la vue d'ensemble.
-    this.focusFolder(path && path !== "/" ? path : "");
+    if (!path || path === "/") {
+      this.focusFolder("");
+      return;
+    }
+    return this.showFolder(path);
+  }
+
+  // Graphe déjà visible : un second clic sur le même dossier annule le focus. Sinon le graphe est
+  // ouvert ou ramené au premier plan, et le focus est toujours appliqué.
+  async showFolder(path) {
+    const visible = this.visibleGraphViews();
+    if (visible.length > 0) {
+      for (const view of visible) view.graph.focusFolder(path);
+      return;
+    }
+    const leaf = await this.activateView();
+    const isMobile = obsidian.Platform && obsidian.Platform.isMobile;
+    if (isMobile && this.app.workspace.leftSplit && this.app.workspace.leftSplit.collapse) this.app.workspace.leftSplit.collapse();
+    // Onglet tout juste créé : on laisse au graphe le temps de se construire.
+    for (let tries = 0; tries < 20; tries++) {
+      const view = leaf && leaf.view;
+      if (view instanceof GraphView && view.graph) {
+        view.graph.focusFolder(path, true);
+        return;
+      }
+      await new Promise((resolve) => window.setTimeout(resolve, 50));
+    }
+  }
+
+  visibleGraphViews() {
+    const out = [];
+    for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE)) {
+      const view = leaf.view;
+      if (!(view instanceof GraphView) || !view.graph || !view.graph.focusFolder) continue;
+      const el = view.contentEl;
+      if (el && el.isConnected !== false && el.clientWidth > 0 && el.clientHeight > 0) out.push(view);
+    }
+    return out;
   }
 
   focusFolder(path) {

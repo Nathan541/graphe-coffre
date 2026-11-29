@@ -235,15 +235,28 @@ test("clic sur un dossier de l'explorateur : focus transmis au graphe ouvert", a
   await plugin.onload();
   const view = new I.GraphView({ app }, plugin);
   const calls = [];
-  view.graph = { focusFolder: (p) => calls.push(p) };
+  view.graph = { focusFolder: (p, force) => calls.push([p, !!force]) };
+  view.contentEl = { clientWidth: 0, clientHeight: 0 };
   app.workspace.getLeavesOfType = () => [{ view }];
-  const click = (path, cls = ".nav-folder-title") => ({
-    target: { closest: (sel) => (sel === cls ? { getAttribute: () => path } : null) }
+  let revealed = 0;
+  plugin.activateView = async () => {
+    revealed++;
+    return { view };
+  };
+  const click = (path, extra) => ({
+    target: { closest: (sel) => (sel === ".nav-folder-title" ? { getAttribute: () => path } : extra && sel.includes(extra) ? {} : null) }
   });
-  plugin.onExplorerClick(click("P/A"));
-  plugin.onExplorerClick(click("/"));
-  plugin.onExplorerClick({ target: { closest: () => null } });
-  assert.deepEqual(calls, ["P/A", ""]);
+  // Graphe caché : il est ramené au premier plan et le focus est forcé.
+  await plugin.onExplorerClick(click("P/A"));
+  assert.equal(revealed, 1);
+  // Graphe visible : simple bascule, sans réouverture.
+  view.contentEl = { clientWidth: 300, clientHeight: 300 };
+  await plugin.onExplorerClick(click("P/A"));
+  assert.equal(revealed, 1);
+  await plugin.onExplorerClick(click("P/A", ".nav-folder-collapse-indicator"));
+  await plugin.onExplorerClick(click("/"));
+  await plugin.onExplorerClick({ target: { closest: () => null } });
+  assert.deepEqual(calls, [["P/A", true], ["P/A", false], ["", false]]);
   assert.equal(plugin._dom[0].type, "click");
   plugin.onunload();
 });

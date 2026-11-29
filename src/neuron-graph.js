@@ -1137,16 +1137,17 @@ void main() {
     }
     // Focus sur un dossier du coffre (sous-dossiers compris), par son chemin. Le même chemin une
     // seconde fois, ou un chemin vide ou inconnu, revient à la vue d'ensemble.
-    function focusFolder(path) {
+    // force : focus garanti (pas d'annulation si ce dossier est déjà mis en avant).
+    function focusFolder(path, force) {
       const nodes = state.graph.nodes;
       const fi = path ? nodes.findIndex((n) => n.kind === "folder" && n.path === path) : -1;
       if (fi < 0) return setFocus(null);
       if (nodes[fi].parent === 0) {
         const gi = nodes[fi].group;
-        return focusGroup(state.focusGroup === gi ? -1 : gi);
+        return focusGroup(state.focusGroup === gi && !force ? -1 : gi);
       }
       const key = `dir:${path}`;
-      if (state.focusKey === key) return setFocus(null);
+      if (state.focusKey === key && !force) return setFocus(null);
       const set = new Set();
       const prefix = `${path}/`;
       for (let i = 0; i < nodes.length; i++) if (nodes[i].path === path || nodes[i].path.startsWith(prefix)) set.add(i);
