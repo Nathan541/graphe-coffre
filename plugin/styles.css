@@ -31,7 +31,6 @@
 .is-mobile .ng-root .ng-controls, .ng-root.ng-mobile .ng-controls { display: none; }
 .is-mobile .ng-root .ng-legend, .ng-root.ng-mobile .ng-legend { bottom: 96px; }
 .is-mobile .ng-root .ng-card, .ng-root.ng-mobile .ng-card { bottom: 96px; }
-.is-mobile .ng-root .ng-panel, .ng-root.ng-mobile .ng-panel { top: 72px; bottom: 96px; max-height: none; left: 12px; right: 12px; width: auto; }
 .ng-dimswitch { position: absolute; right: 16px; top: 16px; display: none; padding: 3px; gap: 2px; border-radius: 999px; background: var(--background-secondary, #242424); border: 1px solid var(--background-modifier-border, #363636); }
 .ng-dimswitch button { font: inherit; font-size: 13px; font-weight: 600; color: var(--text-muted, #a3a3a3); background: none; border: 0; border-radius: 999px; padding: 5px 12px; box-shadow: none; cursor: pointer; }
 .ng-dimswitch button.ng-on { color: var(--text-normal, #dadada); background: var(--interactive-normal, #363636); }
@@ -44,54 +43,77 @@
 .ng-card-title { font-size: 14px; font-weight: 600; margin-bottom: 4px; color: var(--text-normal, #dadada); }
 .ng-card-path { font-size: 11px; color: var(--text-muted, #a3a3a3); margin-bottom: 2px; word-break: break-all; }
 .ng-card button { margin-top: 10px; }
-.ng-panel { position: absolute; right: 16px; top: 54px; width: 280px; max-height: calc(100% - 80px); display: flex; flex-direction: column; border-radius: 10px; background: var(--background-secondary, #242424); border: 1px solid var(--background-modifier-border, #363636); box-shadow: 0 8px 30px rgba(0,0,0,0.35); opacity: 0; visibility: hidden; transform: translateY(-6px); transition: opacity .18s, transform .18s, visibility 0s linear .18s; pointer-events: none; z-index: 5; }
+.ng-panel { position: absolute; right: 16px; top: 54px; width: 340px; max-height: calc(100% - 66px); display: flex; flex-direction: column; border-radius: 10px; background: var(--background-secondary, #242424); border: 1px solid var(--background-modifier-border, #363636); box-shadow: 0 8px 30px rgba(0,0,0,0.35); opacity: 0; visibility: hidden; transform: translateY(-6px); transition: opacity .18s, transform .18s, visibility 0s linear .18s; pointer-events: none; z-index: 5; }
 .ng-panel.ng-show { opacity: 1; visibility: visible; transform: none; pointer-events: auto; transition: opacity .18s, transform .18s, visibility 0s; }
-.ng-panel-head { display: flex; align-items: center; justify-content: space-between; padding: 6px 6px 6px 16px; border-bottom: 1px solid var(--background-modifier-border, #363636); }
-.ng-root .ng-panel-title { margin: 0; font-size: 14px; font-weight: 600; line-height: 1.3; color: var(--text-normal, #dadada); }
+.ng-panel-head { flex: none; display: flex; align-items: center; justify-content: space-between; min-height: 40px; padding: 0 4px 0 14px; border-bottom: 1px solid var(--background-modifier-border, #363636); }
+.ng-root .ng-panel-title { margin: 0; font-size: 14px; font-weight: 600; line-height: 1; color: var(--text-normal, #dadada); }
 .ng-root .ng-panel-close { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; padding: 0; font: inherit; font-size: 20px; line-height: 1; color: var(--text-normal, #dadada); background: none; border: 0; border-radius: 6px; cursor: pointer; box-shadow: none; }
+.ng-root .ng-panel-close span { display: block; line-height: 1; transform: translateY(-1px); }
 .ng-root .ng-panel-close:hover { background: var(--interactive-hover, #3f3f3f); }
-.ng-panel-body { overflow-y: auto; padding: 0 16px 16px; overscroll-behavior: contain; }
+.ng-panel-body { overflow-y: auto; padding: 2px 14px 12px; overscroll-behavior: contain; }
 .ng-panel-group { margin: 0; padding: 0; border: 0; }
-.ng-root .ng-panel-section { margin: 18px 0 4px; font-size: 11px; font-weight: 600; line-height: 1.4; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-muted, #a3a3a3); }
-.ng-row { display: grid; grid-template-columns: 1fr auto; align-items: center; column-gap: 12px; min-height: 32px; font-size: 13px; line-height: 1.3; color: var(--text-normal, #dadada); }
-.ng-row-slider { grid-template-rows: auto 28px; row-gap: 2px; margin: 6px 0 4px; }
-.ng-row-name { cursor: pointer; }
-.ng-row-value { font-size: 12px; color: var(--text-muted, #a3a3a3); font-variant-numeric: tabular-nums; }
-.ng-root .ng-panel input[type=range] { grid-column: 1 / -1; -webkit-appearance: none; appearance: none; width: 100%; height: 28px; margin: 0; padding: 0; background: transparent; border: 0; box-shadow: none; cursor: pointer; --ng-track: #7a7a7a; --ng-accent: var(--interactive-accent, #8a5cf5); }
-.ng-root .ng-panel input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; border: 0; background: linear-gradient(to right, var(--ng-accent) 0 var(--ng-fill, 0%), var(--ng-track) var(--ng-fill, 0%) 100%); }
+.ng-root .ng-panel-section { margin: 10px 0 2px; font-size: 11px; font-weight: 600; line-height: 16px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-muted, #a3a3a3); }
+/* Une ligne par réglage : libellé | contrôle | valeur, tous centrés verticalement. */
+.ng-row { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(80px, 1fr) 40px; align-items: center; column-gap: 10px; min-height: 30px; font-size: 13px; line-height: 16px; color: var(--text-normal, #dadada); }
+.ng-row-name { cursor: pointer; overflow-wrap: anywhere; }
+.ng-row-value { justify-self: end; font-size: 12px; line-height: 16px; color: var(--text-muted, #a3a3a3); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ng-row-select select { grid-column: 2 / 4; justify-self: stretch; }
+.ng-row-slider input { grid-column: 2; grid-row: 1; }
+.ng-row-slider .ng-row-value { grid-column: 3; grid-row: 1; }
+.ng-row-name { grid-column: 1; grid-row: 1; }
+.ng-row-toggle input { grid-column: 3; justify-self: end; }
+/* Curseur : la piste occupe toute la hauteur de la poignée, la ligne est dessinée au milieu en
+   arrière-plan ; la poignée n'a donc aucun décalage à compenser et reste centrée sur la ligne. */
+.ng-root .ng-panel input[type=range] { -webkit-appearance: none; appearance: none; display: block; align-self: center; width: 100%; height: 30px; margin: 0; padding: 0; background: transparent; border: 0; border-radius: 0; box-shadow: none; cursor: pointer; --ng-track: #7a7a7a; --ng-accent: var(--interactive-accent, #8a5cf5); --ng-thumb: 16px; }
+.ng-root .ng-panel input[type=range]::-webkit-slider-runnable-track { height: var(--ng-thumb); margin: 0; border: 0; border-radius: 0; box-shadow: none; background: linear-gradient(var(--ng-accent), var(--ng-accent)) left center / var(--ng-fill, 0%) 4px no-repeat, linear-gradient(var(--ng-track), var(--ng-track)) left center / 100% 4px no-repeat; }
 .ng-root .ng-panel input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; border: 0; background: var(--ng-track); }
 .ng-root .ng-panel input[type=range]::-moz-range-progress { height: 4px; border-radius: 2px; background: var(--ng-accent); }
-.ng-root .ng-panel input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: 18px; height: 18px; margin-top: -7px; border-radius: 50%; background: #ffffff; border: 2px solid var(--ng-accent); box-shadow: 0 1px 3px rgba(0,0,0,0.5); cursor: grab; transform: none; }
-.ng-root .ng-panel input[type=range]::-moz-range-thumb { width: 14px; height: 14px; border-radius: 50%; background: #ffffff; border: 2px solid var(--ng-accent); box-shadow: 0 1px 3px rgba(0,0,0,0.5); cursor: grab; }
-.ng-root .ng-panel input[type=range]:active::-webkit-slider-thumb { cursor: grabbing; transform: scale(1.1); }
-.ng-root .ng-panel select { min-height: 32px; max-width: 150px; font: inherit; font-size: 13px; color: var(--text-normal, #dadada); background-color: var(--background-modifier-form-field, #2a2a2a); border: 1px solid #7a7a7a; border-radius: 6px; padding: 4px 8px; cursor: pointer; }
-.ng-root .ng-panel input[type=checkbox] { width: 20px; height: 20px; margin: 0; accent-color: var(--interactive-accent, #8a5cf5); cursor: pointer; }
-.ng-root .ng-panel-reset { margin-top: 18px; width: 100%; min-height: 36px; font: inherit; font-size: 13px; color: var(--text-normal, #dadada); background: var(--interactive-normal, #363636); border: 1px solid #7a7a7a; border-radius: 6px; padding: 6px; cursor: pointer; }
+.ng-root .ng-panel input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; box-sizing: border-box; position: static; top: auto; width: var(--ng-thumb); height: var(--ng-thumb); margin: 0; border-radius: 50%; background: #ffffff; border: 2px solid var(--ng-accent); box-shadow: 0 1px 3px rgba(0,0,0,0.5); cursor: grab; transform: none; }
+.ng-root .ng-panel input[type=range]::-moz-range-thumb { box-sizing: border-box; width: 16px; height: 16px; border-radius: 50%; background: #ffffff; border: 2px solid var(--ng-accent); box-shadow: 0 1px 3px rgba(0,0,0,0.5); cursor: grab; }
+.ng-root .ng-panel input[type=range]:active::-webkit-slider-thumb { cursor: grabbing; }
+.ng-root .ng-panel select { height: 26px; min-height: 0; width: 100%; font: inherit; font-size: 13px; line-height: 1; color: var(--text-normal, #dadada); background-color: var(--background-modifier-form-field, #2a2a2a); border: 1px solid #7a7a7a; border-radius: 6px; padding: 0 8px; cursor: pointer; box-shadow: none; }
+.ng-root .ng-panel input[type=checkbox] { width: 18px; height: 18px; margin: 0; accent-color: var(--interactive-accent, #8a5cf5); cursor: pointer; }
+.ng-root .ng-panel-reset { display: block; margin-top: 12px; width: 100%; height: 32px; font: inherit; font-size: 13px; line-height: 1; color: var(--text-normal, #dadada); background: var(--interactive-normal, #363636); border: 1px solid #7a7a7a; border-radius: 6px; padding: 0 8px; cursor: pointer; box-shadow: none; }
 .ng-root .ng-panel-reset:hover { background: var(--interactive-hover, #3f3f3f); }
 .ng-root .ng-panel :focus { outline: none; }
 .ng-root .ng-panel :focus-visible, .ng-root .ng-controls button:focus-visible, .ng-root .ng-dimswitch button:focus-visible, .ng-root .ng-card button:focus-visible, .ng-root .ng-legend-row:focus-visible { outline: 2px solid var(--interactive-accent, #8a5cf5); outline-offset: 2px; box-shadow: 0 0 0 4px rgba(0,0,0,0.6); }
-.ng-root .ng-panel input[type=range]:focus-visible { outline-offset: 0; border-radius: 6px; }
+.ng-root .ng-panel input[type=range]:focus-visible { outline-offset: 0; border-radius: 6px; box-shadow: none; }
 .ng-root .ng-panel input[type=range]:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 3px var(--background-secondary, #242424), 0 0 0 5px var(--interactive-accent, #8a5cf5); }
+/* Peu de hauteur : lignes resserrées (appliqué quand le panneau déborderait). */
+.ng-panel.ng-tight .ng-row { min-height: 26px; }
+.ng-panel.ng-tight .ng-root .ng-panel-section, .ng-root .ng-panel.ng-tight .ng-panel-section { margin-top: 6px; }
+.ng-root .ng-panel.ng-tight input[type=range] { height: 26px; }
+.ng-root .ng-panel.ng-tight select { height: 24px; }
+.ng-root .ng-panel.ng-tight .ng-panel-reset { margin-top: 8px; height: 28px; }
+.ng-panel.ng-tighter .ng-row { min-height: 22px; font-size: 12px; }
+.ng-root .ng-panel.ng-tighter .ng-panel-section { margin: 4px 0 0; font-size: 10px; line-height: 14px; }
+.ng-root .ng-panel.ng-tighter input[type=range] { height: 22px; --ng-thumb: 14px; }
+.ng-root .ng-panel.ng-tighter select { height: 22px; font-size: 12px; }
+.ng-root .ng-panel.ng-tighter input[type=checkbox] { width: 16px; height: 16px; }
+.ng-root .ng-panel.ng-tighter .ng-panel-reset { margin-top: 6px; height: 26px; }
+/* Toucher (iPhone) : lignes de 40 px, poignée de 24 px, cibles élargies. */
 @media (pointer: coarse) {
-  .ng-root .ng-panel-close { width: 44px; height: 44px; }
-  .ng-row { min-height: 44px; }
-  .ng-row-slider { grid-template-rows: auto 44px; }
-  .ng-root .ng-panel input[type=range] { height: 44px; }
-  .ng-root .ng-panel input[type=range]::-webkit-slider-thumb { width: 26px; height: 26px; margin-top: -11px; }
-  .ng-root .ng-panel select { min-height: 44px; }
+  .ng-root .ng-panel-close { width: 40px; height: 40px; }
+  .ng-row { min-height: 40px; font-size: 14px; }
+  .ng-root .ng-panel input[type=range] { height: 40px; --ng-thumb: 24px; }
+  .ng-root .ng-panel select { height: 34px; font-size: 14px; }
   .ng-root .ng-panel input[type=checkbox] { width: 24px; height: 24px; }
-  .ng-root .ng-panel-reset { min-height: 44px; }
+  .ng-root .ng-panel-reset { height: 40px; font-size: 14px; }
+  .ng-panel.ng-tight .ng-row { min-height: 36px; }
+  .ng-root .ng-panel.ng-tight input[type=range] { height: 36px; }
+  .ng-root .ng-panel.ng-tight select { height: 32px; }
+  .ng-root .ng-panel.ng-tight .ng-panel-reset { height: 36px; }
+  .ng-panel.ng-tighter .ng-row { min-height: 30px; font-size: 13px; }
+  .ng-root .ng-panel.ng-tighter input[type=range] { height: 30px; --ng-thumb: 22px; }
+  .ng-root .ng-panel.ng-tighter select { height: 28px; font-size: 13px; }
+  .ng-root .ng-panel.ng-tighter .ng-panel-reset { height: 32px; }
   .ng-legend-row { min-height: 32px; }
 }
-.is-mobile .ng-root .ng-panel-close, .ng-root.ng-mobile .ng-panel-close { width: 44px; height: 44px; }
-.is-mobile .ng-root .ng-row, .ng-root.ng-mobile .ng-row { min-height: 44px; }
-.is-mobile .ng-root .ng-row-slider, .ng-root.ng-mobile .ng-row-slider { grid-template-rows: auto 44px; }
-.is-mobile .ng-root .ng-panel input[type=range], .ng-root.ng-mobile .ng-panel input[type=range] { height: 44px; }
-.is-mobile .ng-root .ng-panel select, .ng-root.ng-mobile .ng-panel select, .is-mobile .ng-root .ng-panel-reset, .ng-root.ng-mobile .ng-panel-reset { min-height: 44px; }
+.ng-narrow .ng-panel { left: 12px; right: 12px; width: auto; top: 12px; bottom: auto; max-height: calc(100% - 24px); }
+.is-mobile .ng-root .ng-panel, .ng-root.ng-mobile .ng-panel { top: 12px; bottom: auto; max-height: calc(100% - 108px); left: 12px; right: 12px; width: auto; }
 @media (prefers-reduced-motion: reduce) {
   .ng-panel, .ng-panel.ng-show, .ng-card, .ng-legend-row { transition: none; }
 }
-.ng-narrow .ng-panel { left: 12px; right: 12px; width: auto; top: auto; bottom: 12px; max-height: 60%; }
 
 .graphe-coffre-content { padding: 0 !important; overflow: hidden; position: relative; }
 .graphe-coffre-stage { position: absolute; inset: 0; }
