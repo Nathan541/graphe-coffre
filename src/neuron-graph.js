@@ -158,12 +158,18 @@
   const NUM_MIN_PX = 9;
   const NUM_BASE_PX = 32;
   const NUM_REF_DEPTH = 2.35;
-  // Hiérarchie des noms : le titre sous le numéro d'un dossier de premier niveau mesure
-  // NUM_TITLE_EM × la taille du numéro (≈ 11,5 px à la vue de départ) ; chaque niveau plus bas
-  // dans l'arborescence perd 1 px, jusqu'à un plancher. Même loi de zoom pour tous.
-  const NUM_TITLE_EM = 0.36;
-  const LABEL_LEVEL_PX = [NUM_BASE_PX * NUM_TITLE_EM, 10.5, 9.5, 8.5];
+  // Hiérarchie des noms : échelle typographique de ratio 1,25. Le titre sous le numéro d'un
+  // dossier de premier niveau mesure NUM_TITLE_EM × la taille du numéro (16 px à la vue de
+  // départ) ; chaque niveau plus bas est 1,25 fois plus petit, et un fichier est encore un cran
+  // (× 0,85) sous un dossier du même niveau. Même loi de zoom pour tous.
+  const NUM_TITLE_EM = 0.5;
+  const LABEL_SCALE = 1.25;
+  const LABEL_FILE_RATIO = 0.85;
   const LABEL_MIN_PX = 7;
+  function labelBasePx(level, isFolder) {
+    const px = (NUM_BASE_PX * NUM_TITLE_EM) / Math.pow(LABEL_SCALE, Math.min(4, level) - 1);
+    return isFolder ? px : px * LABEL_FILE_RATIO;
+  }
   // Niveau d'un nœud : nombre de segments de son chemin (« 2 Domaines/Casquette » → 2,
   // une note dedans → 3). Une note posée à la racine compte comme un niveau 2.
   function labelLevel(n) {
@@ -1757,7 +1763,7 @@ void main() {
           px = Math.min(NUM_MAX_PX, Math.max(NUM_MIN_PX, (NUM_BASE_PX * NUM_REF_DEPTH) / c[3]));
         } else {
           const n = state.graph.nodes[i];
-          const base = LABEL_LEVEL_PX[Math.min(LABEL_LEVEL_PX.length, labelLevel(n)) - 1];
+          const base = labelBasePx(labelLevel(n), n.kind === "folder");
           const depth = groupDepth.get(n.group) || c[3];
           px = Math.min(base * (NUM_MAX_PX / NUM_BASE_PX), Math.max(LABEL_MIN_PX, (base * NUM_REF_DEPTH) / depth));
         }
@@ -1822,7 +1828,7 @@ void main() {
 .ng-label.ng-k-root, .ng-label.ng-k-folder { font-weight: 400; color: var(--text-muted, #a3a3a3); }
 .ng-label.ng-num { display: flex; flex-direction: column; align-items: flex-start; gap: 0.2em; font-size: 32px; margin: 0; translate: -50% -50%; line-height: 1; text-shadow: 0 0 14px rgba(0, 0, 0, 0.55); }
 .ng-num-digits { font-family: -apple-system, "Helvetica Neue", var(--font-interface, sans-serif); font-size: 1em; font-weight: 400; letter-spacing: -0.02em; color: #ffffff; }
-.ng-num-title { font-family: var(--font-interface, -apple-system, "Inter", system-ui, sans-serif); font-size: 0.36em; font-weight: 400; letter-spacing: 0; color: var(--text-muted, #a3a3a3); }
+.ng-num-title { font-family: var(--font-interface, -apple-system, "Inter", system-ui, sans-serif); font-size: 0.5em; font-weight: 400; letter-spacing: 0; color: var(--text-muted, #a3a3a3); }
 .ng-label.ng-num.ng-selected { font-weight: 400; color: #ffffff; }
 .ng-label.ng-selected { color: var(--text-normal, #dadada); }
 .ng-hud { position: absolute; inset: 0; pointer-events: none; }
