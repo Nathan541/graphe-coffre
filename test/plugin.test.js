@@ -305,3 +305,15 @@ test("graphe → explorateur : le dossier touché est révélé et déplié", ()
   assert.deepEqual(calls, ["expand", "reveal:P/A", "parent:false", "collapsed:false", "focus", "scroll"]);
   assert.equal(plugin.revealFolder("absent"), false);
 });
+
+test("Échap : ferme les réglages, puis remet la vue par défaut", () => {
+  const app = fakeApp(["a.md"], {});
+  const plugin = new Plugin_(app);
+  const view = new I.GraphView({ app }, plugin);
+  const calls = [];
+  let open = true;
+  view.graph = { isSettingsOpen: () => open, toggleSettings: (o) => { calls.push(`settings:${o}`); open = o; }, resetView: () => calls.push("reset") };
+  assert.equal(view.onEscape(), false);
+  view.onEscape();
+  assert.deepEqual(calls, ["settings:false", "reset"]);
+});

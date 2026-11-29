@@ -49,6 +49,10 @@ class GraphView extends obsidian.ItemView {
     return "orbit";
   }
   async onOpen() {
+    // Échap quand le graphe est l'onglet actif : ferme d'abord les réglages s'ils sont ouverts,
+    // sinon revient à la vue par défaut.
+    if (obsidian.Scope && !this.scope) this.scope = new obsidian.Scope(this.app.scope);
+    if (this.scope && this.scope.register) this.scope.register([], "Escape", () => this.onEscape());
     this.contentEl.empty();
     this.contentEl.addClass("graphe-coffre-content");
     this.stage = this.contentEl.createDiv({ cls: "graphe-coffre-stage" });
@@ -67,6 +71,13 @@ class GraphView extends obsidian.ItemView {
     menu.addItem((item) => item.setTitle(g.isFlat() ? "Passer en 3D" : "Passer en 2D").setIcon(g.isFlat() ? "box" : "square").onClick(() => g.toggleFlat()));
     menu.addItem((item) => item.setTitle(g.isMoving() ? "Figer" : "Animer").setIcon(g.isMoving() ? "pause" : "play").onClick(() => g.toggleMotion()));
     menu.addItem((item) => item.setTitle("Réglages du graphe").setIcon("settings").onClick(() => g.toggleSettings(true)));
+  }
+  onEscape() {
+    const g = this.graph;
+    if (!g) return true;
+    if (g.isSettingsOpen && g.isSettingsOpen()) g.toggleSettings(false);
+    else if (g.resetView) g.resetView();
+    return false;
   }
   render() {
     const app = this.app;

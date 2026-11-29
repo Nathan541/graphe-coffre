@@ -688,6 +688,7 @@ void main() {
       hover: -1,
       yaw: 0.6,
       pitch: 0.32,
+      pitchGoal: null,
       distance: 2.35,
       target: [0, 0, 0],
       targetGoal: [0, 0, 0],
@@ -1380,6 +1381,21 @@ void main() {
       focusFolder(n.path, true);
       if (opts.onFolder) opts.onFolder(n);
     }
+    // Vue par défaut : focus et sélection levés, caméra recentrée, zoom et inclinaison d'origine.
+    function resetView() {
+      state.focusGroup = -1;
+      state.focusSet = null;
+      state.focusKey = null;
+      state.focusAnchor = -1;
+      state.selected = -1;
+      state.distanceBeforeFocus = null;
+      state.targetGoal = [0, 0, 0];
+      state.distanceGoal = 2.35;
+      state.pitchGoal = 0.32;
+      updateHighlight();
+      renderCard();
+      poke();
+    }
     function select(i) {
       // Toucher le vide, ou un nœud hors du dossier mis en avant : le focus est levé.
       if (state.focusSet && (i < 0 || !state.focusSet.has(i))) {
@@ -1471,6 +1487,7 @@ void main() {
           state.target = state.targetGoal.slice();
         } else {
           state.yaw += dx * 0.006;
+          state.pitchGoal = null;
           state.pitch = Math.max(-1.45, Math.min(1.45, state.pitch + dy * 0.006));
         }
         poke();
@@ -1615,8 +1632,13 @@ void main() {
       if (state.flatGoal) {
         state.yaw += (Math.round(state.yaw / (Math.PI * 2)) * Math.PI * 2 - state.yaw) * ease * 0.5;
         state.pitch += (0 - state.pitch) * ease * 0.5;
-      } else if (state.autoRotate && idle && !drag && !pinch) {
-        state.yaw += dt * 0.26 * state.settings.rotation;
+        state.pitchGoal = null;
+      } else {
+        if (state.pitchGoal != null) {
+          state.pitch += (state.pitchGoal - state.pitch) * ease * 0.5;
+          if (Math.abs(state.pitchGoal - state.pitch) < 0.002) state.pitchGoal = null;
+        }
+        if (state.autoRotate && idle && !drag && !pinch) state.yaw += dt * 0.26 * state.settings.rotation;
       }
 
       state.proj = perspective(0.8, state.width / state.height, 0.05, 40);
@@ -1722,6 +1744,7 @@ void main() {
       select,
       focusGroup,
       focusFolder,
+      resetView,
       getFocusGroup: () => state.focusGroup,
       getFocusKey: () => state.focusKey,
       toggleFlat,
