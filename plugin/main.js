@@ -162,6 +162,11 @@ const NeuronGraph = (function () {
   const NUM_MIN_PX = 9;
   const NUM_BASE_PX = 32;
   const NUM_REF_DEPTH = 2.35;
+  // Étiquettes des autres nœuds : taille à la vue de départ, puis même loi de profondeur.
+  const LABEL_BASE_PX = 11;
+  const LABEL_FOLDER_PX = 12;
+  const LABEL_SELECTED_PX = 13;
+  const LABEL_MIN_PX = 8;
   function folderNumber(name, group) {
     const m = /^\s*(\d+)/.exec(String(name));
     const n = m ? Number(m[1]) : group + 1;
@@ -1730,12 +1735,19 @@ void main() {
         // Affichage laissé à la feuille de style (bloc pour les notes, colonne pour les numéros).
         if (el.style.display) el.style.display = "";
         el.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
+        // Toutes les étiquettes suivent la profondeur comme les numéros des dossiers : elles
+        // grossissent en zoomant et rapetissent au loin (taille de base à la vue de départ).
+        let px;
         if (el.classList.contains("ng-num")) {
-          // Taille selon la profondeur : environ 32 px à la vue de départ, 48 px au maximum en zoomant.
-          const px = Math.min(NUM_MAX_PX, Math.max(NUM_MIN_PX, (NUM_BASE_PX * NUM_REF_DEPTH) / c[3]));
-          // Un seul bloc : une seule taille, le titre et l'espace en sont des proportions fixes.
-          el.style.fontSize = `${px.toFixed(1)}px`;
+          // Environ 32 px à la vue de départ, 48 px au maximum ; le titre et l'espace en sont des proportions fixes.
+          px = Math.min(NUM_MAX_PX, Math.max(NUM_MIN_PX, (NUM_BASE_PX * NUM_REF_DEPTH) / c[3]));
+        } else {
+          const n = state.graph.nodes[i];
+          const base = i === state.selected ? LABEL_SELECTED_PX : n.kind === "folder" ? LABEL_FOLDER_PX : LABEL_BASE_PX;
+          px = Math.min(base * (NUM_MAX_PX / NUM_BASE_PX), Math.max(LABEL_MIN_PX, (base * NUM_REF_DEPTH) / c[3]));
         }
+        const size = `${px.toFixed(1)}px`;
+        if (el.style.fontSize !== size) el.style.fontSize = size;
         el.classList.toggle("ng-selected", i === state.selected);
       }
     }
@@ -1791,13 +1803,13 @@ void main() {
 .ng-root.ng-dark { --text-normal: #dadada; --text-muted: #a3a3a3; --text-faint: #6f6f6f; --background-secondary: #242424; --background-modifier-border: #363636; --background-modifier-form-field: #2a2a2a; --interactive-normal: #363636; --interactive-hover: #3f3f3f; --background-primary: var(--ng-bg, #1e1e1e); color: #dadada; }
 .ng-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: grab; }
 .ng-labels { position: absolute; inset: 0; pointer-events: none; }
-.ng-label { position: absolute; left: 0; top: 0; pointer-events: auto; cursor: pointer; white-space: nowrap; font-size: 11px; color: var(--text-muted, #a3a3a3); margin: 9px 0 0 9px; text-shadow: 0 0 4px var(--background-primary, #1e1e1e), 0 0 2px var(--background-primary, #1e1e1e); }
-.ng-label.ng-k-root, .ng-label.ng-k-folder { font-size: 11px; font-weight: 600; color: var(--text-normal, #dadada); }
+.ng-label { position: absolute; left: 0; top: 0; pointer-events: auto; cursor: pointer; white-space: nowrap; font-size: 11px; line-height: 1.2; color: var(--text-muted, #a3a3a3); margin: 0.8em 0 0 0.8em; text-shadow: 0 0 4px var(--background-primary, #1e1e1e), 0 0 2px var(--background-primary, #1e1e1e); }
+.ng-label.ng-k-root, .ng-label.ng-k-folder { font-weight: 600; color: var(--text-normal, #dadada); }
 .ng-label.ng-num { display: flex; flex-direction: column; align-items: flex-start; gap: 0.2em; font-size: 32px; margin: 0; translate: -50% -50%; line-height: 1; text-shadow: 0 0 14px rgba(0, 0, 0, 0.55); }
 .ng-num-digits { font-family: -apple-system, "Helvetica Neue", var(--font-interface, sans-serif); font-size: 1em; font-weight: 400; letter-spacing: -0.02em; color: #ffffff; }
 .ng-num-title { font-family: var(--font-interface, -apple-system, "Inter", system-ui, sans-serif); font-size: 0.3em; font-weight: 400; letter-spacing: 0; color: var(--text-muted, #a3a3a3); }
 .ng-label.ng-num.ng-selected { font-weight: 400; color: #ffffff; }
-.ng-label.ng-selected { color: var(--text-normal, #dadada); font-size: 13px; font-weight: 600; }
+.ng-label.ng-selected { color: var(--text-normal, #dadada); font-weight: 600; }
 .ng-hud { position: absolute; inset: 0; pointer-events: none; }
 .ng-hud > * { pointer-events: auto; }
 .ng-head { position: absolute; left: 20px; top: 16px; }
