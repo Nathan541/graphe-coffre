@@ -1749,6 +1749,8 @@ void main() {
       focusGroup,
       focusFolder,
       resetView,
+      // Vrai si la vue s'écarte de la vue par défaut (focus dossier ou sélection en cours).
+      hasFocus: () => !!state.focusSet || state.selected >= 0,
       getFocusGroup: () => state.focusGroup,
       getFocusKey: () => state.focusKey,
       toggleFlat,
@@ -1959,10 +1961,6 @@ class GraphView extends obsidian.ItemView {
     return "orbit";
   }
   async onOpen() {
-    // Échap quand le graphe est l'onglet actif : ferme d'abord les réglages s'ils sont ouverts,
-    // sinon revient à la vue par défaut.
-    if (obsidian.Scope && !this.scope) this.scope = new obsidian.Scope(this.app.scope);
-    if (this.scope && this.scope.register) this.scope.register([], "Escape", () => this.onEscape());
     this.contentEl.empty();
     this.contentEl.addClass("graphe-coffre-content");
     this.stage = this.contentEl.createDiv({ cls: "graphe-coffre-stage" });
@@ -2029,7 +2027,10 @@ class GrapheCoffrePlugin extends obsidian.Plugin {
       this.registerEvent(this.app.metadataCache.on("resolved", refresh));
     });
     // Clic sur un dossier dans l'explorateur de fichiers : le graphe ouvert fait le focus dessus.
-    if (typeof document !== "undefined") this.registerDomEvent(document, "click", (ev) => this.onExplorerClick(ev), true);
+    if (typeof document !== "undefined") {
+      this.registerDomEvent(document, "click", (ev) => this.onExplorerClick(ev), true);
+      this.registerDomEvent(document, "keydown", (ev) => this.onKeyDown(ev), true);
+    }
   }
 
   // Explorateur de fichiers :
@@ -2067,6 +2068,34 @@ class GrapheCoffrePlugin extends obsidian.Plugin {
         return;
       }
       await new Promise((resolve) => window.setTimeout(resolve, 50));
+    }
+  }
+
+  // Échap : ferme les réglages s'ils sont ouverts, sinon remet la vue par défaut. Pris en compte
+  // quand le clavier est dans le graphe, dans l'explorateur de fichiers (après un clic sur un
+  // dossier) ou nulle part en particulier ; jamais dans une note, un champ ou une fenêtre modale.
+  onKeyDown(ev) {
+    if (!ev || ev.key !== "Escape" || ev.defaultPrevented || ev.isComposing) return;
+    const doc = typeof document !== "undefined" ? document : null;
+    if (doc && doc.querySelector && doc.querySelector(".modal-container, .suggestion-container, .menu")) return;
+    const target = ev.target;
+    const views = this.visibleGraphViews();
+    if (!views.length) return;
+    const inGraph = (v) => !!(target && v.containerEl && v.containerEl.contains && v.containerEl.contains(target));
+    const inExplorer = !!(target && target.closest && target.closest(".nav-files-container, .workspace-leaf-content[data-type='file-explorer']"));
+    const isBody = !target || (doc && (target === doc.body || target === doc.documentElement));
+    let handled = false;
+    for (const view of views) {
+      if (!(inGraph(view) || inExplorer || isBody)) continue;
+      const g = view.graph;
+      const busy = (g.isSettingsOpen && g.isSettingsOpen()) || (g.hasFocus && g.hasFocus()) || inGraph(view);
+      if (!busy) continue;
+      view.onEscape();
+      handled = true;
+    }
+    if (handled) {
+      ev.preventDefault();
+      ev.stopPropagation();
     }
   }
 

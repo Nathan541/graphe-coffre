@@ -317,3 +317,26 @@ test("Échap : ferme les réglages, puis remet la vue par défaut", () => {
   view.onEscape();
   assert.deepEqual(calls, ["settings:false", "reset"]);
 });
+
+test("Échap depuis l'explorateur pendant un focus dossier : vue par défaut", async () => {
+  globalThis.document = globalThis.document || {};
+  const app = fakeApp(["a.md"], {});
+  const plugin = new Plugin_(app);
+  const view = new I.GraphView({ app }, plugin);
+  const calls = [];
+  let focused = true;
+  view.contentEl = { clientWidth: 300, clientHeight: 300 };
+  view.containerEl = { contains: () => false };
+  view.graph = { focusFolder() {}, hasFocus: () => focused, isSettingsOpen: () => false, toggleSettings() {}, resetView: () => { calls.push("reset"); focused = false; } };
+  app.workspace.getLeavesOfType = () => [{ view }];
+  let prevented = 0;
+  const key = (inExplorer) => ({ key: "Escape", target: { closest: (sel) => (inExplorer && sel.includes("nav-files-container") ? {} : null) }, preventDefault: () => prevented++, stopPropagation() {} });
+  plugin.onKeyDown(key(true));
+  assert.deepEqual(calls, ["reset"]);
+  assert.equal(prevented, 1);
+  plugin.onKeyDown(key(true));
+  assert.equal(prevented, 1, "rien à remettre : Échap laissé à Obsidian");
+  focused = true;
+  plugin.onKeyDown(key(false));
+  assert.deepEqual(calls, ["reset"], "clavier dans une note : ignoré");
+});

@@ -1745,6 +1745,8 @@ void main() {
       focusGroup,
       focusFolder,
       resetView,
+      // Vrai si la vue s'écarte de la vue par défaut (focus dossier ou sélection en cours).
+      hasFocus: () => !!state.focusSet || state.selected >= 0,
       getFocusGroup: () => state.focusGroup,
       getFocusKey: () => state.focusKey,
       toggleFlat,
