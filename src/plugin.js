@@ -18,6 +18,12 @@ function collectVaultFiles(app) {
     links.sort();
     files.push({ path: file.path, links, kind: file.extension === "md" ? "note" : "file" });
   }
+  // Dossiers vides : sans fichier, ils n'apparaîtraient pas ; on les ajoute pour qu'ils aient leur point.
+  const all = app.vault.getAllLoadedFiles ? app.vault.getAllLoadedFiles() : [];
+  for (const f of all) {
+    if (!f || !Array.isArray(f.children) || !f.path || f.path === "/") continue;
+    if (f.children.length === 0) files.push({ path: f.path, links: [], kind: "folder" });
+  }
   files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   return files;
 }

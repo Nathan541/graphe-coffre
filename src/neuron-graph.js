@@ -204,7 +204,8 @@
   // ---------------------------------------------------------------------------
   // Données : fichiers du coffre → nœuds (racine, dossiers, notes, fichiers) et liens
   // ---------------------------------------------------------------------------
-  // files : [{ path, links: [path], kind?: "note" | "file" }]
+  // files : [{ path, links: [path], kind?: "note" | "file" | "folder" }] ; "folder" ajoute un dossier,
+  // même vide, avec ses dossiers parents.
   function buildGraphFromFiles(files, options) {
     const opts = options || {};
     const nodes = [];
@@ -238,6 +239,10 @@
     };
     const sorted = files.slice().sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
     for (const f of sorted) {
+      if (f.kind === "folder") {
+        folderOf(`${f.path}/_`);
+        continue;
+      }
       const parent = folderOf(f.path);
       const name = f.path.slice(f.path.lastIndexOf("/") + 1);
       const isNote = (f.kind || (name.toLowerCase().endsWith(".md") ? "note" : "file")) === "note";
@@ -249,6 +254,7 @@
     }
     const seen = new Set();
     for (const f of sorted) {
+      if (f.kind === "folder") continue;
       const a = index.get(`file:${f.path}`);
       for (const target of f.links || []) {
         const b = index.get(`file:${target}`);

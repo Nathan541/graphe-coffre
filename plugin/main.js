@@ -208,7 +208,8 @@ const NeuronGraph = (function () {
   // ---------------------------------------------------------------------------
   // Données : fichiers du coffre → nœuds (racine, dossiers, notes, fichiers) et liens
   // ---------------------------------------------------------------------------
-  // files : [{ path, links: [path], kind?: "note" | "file" }]
+  // files : [{ path, links: [path], kind?: "note" | "file" | "folder" }] ; "folder" ajoute un dossier,
+  // même vide, avec ses dossiers parents.
   function buildGraphFromFiles(files, options) {
     const opts = options || {};
     const nodes = [];
@@ -242,6 +243,10 @@ const NeuronGraph = (function () {
     };
     const sorted = files.slice().sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
     for (const f of sorted) {
+      if (f.kind === "folder") {
+        folderOf(`${f.path}/_`);
+        continue;
+      }
       const parent = folderOf(f.path);
       const name = f.path.slice(f.path.lastIndexOf("/") + 1);
       const isNote = (f.kind || (name.toLowerCase().endsWith(".md") ? "note" : "file")) === "note";
@@ -253,6 +258,7 @@ const NeuronGraph = (function () {
     }
     const seen = new Set();
     for (const f of sorted) {
+      if (f.kind === "folder") continue;
       const a = index.get(`file:${f.path}`);
       for (const target of f.links || []) {
         const b = index.get(`file:${target}`);
@@ -1747,6 +1753,12 @@ function collectVaultFiles(app) {
     const links = Object.keys(resolved[file.path] || {}).filter((p) => p !== file.path && !EXCLUDED.has(p));
     links.sort();
     files.push({ path: file.path, links, kind: file.extension === "md" ? "note" : "file" });
+  }
+  // Dossiers vides : sans fichier, ils n'apparaîtraient pas ; on les ajoute pour qu'ils aient leur point.
+  const all = app.vault.getAllLoadedFiles ? app.vault.getAllLoadedFiles() : [];
+  for (const f of all) {
+    if (!f || !Array.isArray(f.children) || !f.path || f.path === "/") continue;
+    if (f.children.length === 0) files.push({ path: f.path, links: [], kind: "folder" });
   }
   files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   return files;

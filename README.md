@@ -8,6 +8,7 @@ Module Obsidian qui affiche le coffre en graphe 3D : filaments courbes aux coule
 - Palette unique pour le graphe, la légende et sa jauge : `#d7370f`, `#fff15a`, `#ef74db`, `#162afb`, `#63f1ff`, `#50f471` (d'après la série « Neurones » de Colorpong). La jauge est proportionnelle au nombre de fichiers de chaque dossier.
 - Une sphère de poussière très fine entoure le graphe. L'intérieur reste dégagé, le reste de la poussière flotte à l'extérieur.
 - Les dossiers et les notes sont reliés par l'arborescence. Les liens `[[ ]]` entre notes sont des filaments qui traversent les gerbes.
+- Tous les dossiers ont leur point, y compris les sous-dossiers vides (ex. « 2 Domaines/Casquette »), relié à leur dossier parent.
 - `Index du coffre.md` (module « Index du coffre ») est exclu.
 
 ## Utilisation

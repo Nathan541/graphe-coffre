@@ -247,3 +247,23 @@ test("clic sur un dossier de l'explorateur : focus transmis au graphe ouvert", a
   assert.equal(plugin._dom[0].type, "click");
   plugin.onunload();
 });
+
+test("dossiers vides : un point chacun, rattaché à son dossier parent", () => {
+  const app = fakeApp(["2 Domaines/Aréa/Santé.md"], {});
+  app.vault.getAllLoadedFiles = () => [
+    { path: "/", children: [1] },
+    { path: "2 Domaines", children: [1, 2] },
+    { path: "2 Domaines/Casquette", children: [] },
+    { path: "2 Domaines/Aréa", children: [1] },
+    { path: "2 Domaines/Aréa/Santé.md" }
+  ];
+  const files = I.collectVaultFiles(app);
+  assert.deepEqual(files.map((f) => f.path), ["2 Domaines/Aréa/Santé.md", "2 Domaines/Casquette"]);
+  const g = I.NeuronGraph.buildGraphFromFiles(files, { rootLabel: "c" });
+  const casquette = g.nodes.find((n) => n.path === "2 Domaines/Casquette");
+  assert.equal(casquette.kind, "folder");
+  assert.equal(g.nodes[casquette.parent].path, "2 Domaines");
+  assert.equal(casquette.group, g.nodes.find((n) => n.path === "2 Domaines").group);
+  assert.ok(!g.nodes.some((n) => n.path === "2 Domaines/Casquette/_"));
+  assert.equal(g.nodes.filter((n) => n.kind === "note").length, 1);
+});
