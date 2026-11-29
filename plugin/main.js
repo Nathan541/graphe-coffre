@@ -638,7 +638,9 @@ void main() {
   // ---------------------------------------------------------------------------
   // Scène complète
   // ---------------------------------------------------------------------------
+  let instanceCount = 0;
   function createNeuronGraph(container, graph, options) {
+    const uid = `ng${++instanceCount}`;
     const opts = Object.assign({ seed: 1, onOpen: null, onFolder: null, onSettingsChange: null, title: "", subtitle: "", settings: null }, options || {});
     const doc = container.ownerDocument || document;
     const win = doc.defaultView || window;
@@ -1064,7 +1066,10 @@ void main() {
       motionBtn.addEventListener("click", () => toggleMotion());
       const settingsBtn = doc.createElement("button");
       settingsBtn.textContent = "Réglages";
+      settingsBtn.setAttribute("aria-controls", `${uid}-panel`);
+      settingsBtn.setAttribute("aria-expanded", state.panelOpen ? "true" : "false");
       settingsBtn.addEventListener("click", () => toggleSettings());
+      state.settingsBtn = settingsBtn;
       controls.append(dimBtn, motionBtn, settingsBtn);
       const card = doc.createElement("div");
       card.className = "ng-card";
@@ -1169,9 +1174,30 @@ void main() {
       state.autoRotate = !!state.motionGoal;
       if (state.syncButtons) state.syncButtons();
     }
+    // Ouverture : le focus va au premier réglage. Fermeture : il revient au bouton « Réglages »
+    // (s'il est affiché) pour ne pas se perdre dans un panneau masqué.
     function toggleSettings(open) {
+      const was = state.panelOpen;
       state.panelOpen = open === undefined ? !state.panelOpen : !!open;
-      if (state.panelEl) state.panelEl.classList.toggle("ng-show", state.panelOpen);
+      syncPanel();
+      if (state.panelOpen && !was && state.panelEl) {
+        const first = state.panelEl.querySelector(".ng-panel-body input, .ng-panel-body select, .ng-panel-body button");
+        if (first) first.focus({ preventScroll: true });
+      } else if (!state.panelOpen && was && state.panelEl && state.panelEl.contains(doc.activeElement)) {
+        const btn = state.settingsBtn;
+        if (btn && btn.offsetParent) btn.focus();
+        else doc.activeElement.blur();
+      }
+    }
+    function syncPanel() {
+      const panel = state.panelEl;
+      if (panel) {
+        panel.classList.toggle("ng-show", state.panelOpen);
+        // Panneau fermé : retiré du parcours clavier et des lecteurs d'écran.
+        panel.inert = !state.panelOpen;
+        panel.setAttribute("aria-hidden", state.panelOpen ? "false" : "true");
+      }
+      if (state.settingsBtn) state.settingsBtn.setAttribute("aria-expanded", state.panelOpen ? "true" : "false");
     }
 
     function paintLegend() {
@@ -1182,21 +1208,40 @@ void main() {
     }
 
     // Panneau de réglages, à la manière des réglages du graphe d'Obsidian.
+    // Panneau de réglages, à la manière des réglages du graphe d'Obsidian. Accessible : boîte de
+    // dialogue non modale nommée, sections en groupes titrés, chaque contrôle relié à son libellé,
+    // valeurs des curseurs annoncées, Échap pour fermer, focus visible, cibles de 44 px au toucher.
     function buildPanel() {
       const panel = doc.createElement("div");
       panel.className = `ng-panel${state.panelOpen ? " ng-show" : ""}`;
+      panel.id = `${uid}-panel`;
+      panel.setAttribute("role", "dialog");
+      panel.setAttribute("aria-labelledby", `${uid}-panel-title`);
+      panel.inert = !state.panelOpen;
+      panel.setAttribute("aria-hidden", state.panelOpen ? "false" : "true");
+      panel.addEventListener("keydown", (ev) => {
+        if (ev.key === "Escape") {
+          ev.preventDefault();
+          ev.stopPropagation();
+          toggleSettings(false);
+        }
+      });
       const head = doc.createElement("div");
       head.className = "ng-panel-head";
-      const title = doc.createElement("span");
+      const title = doc.createElement("h2");
+      title.className = "ng-panel-title";
+      title.id = `${uid}-panel-title`;
       title.textContent = "Réglages";
       const close = doc.createElement("button");
+      close.type = "button";
       close.className = "ng-panel-close";
-      close.setAttribute("aria-label", "Fermer");
-      close.textContent = "×";
-      close.addEventListener("click", () => {
-        state.panelOpen = false;
-        panel.classList.remove("ng-show");
-      });
+      close.setAttribute("aria-label", "Fermer les réglages");
+      close.title = "Fermer (Échap)";
+      const cross = doc.createElement("span");
+      cross.setAttribute("aria-hidden", "true");
+      cross.textContent = "×";
+      close.appendChild(cross);
+      close.addEventListener("click", () => toggleSettings(false));
       head.append(title, close);
       panel.appendChild(head);
       const body = doc.createElement("div");
@@ -1204,37 +1249,56 @@ void main() {
       panel.appendChild(body);
       const fill = () => {
         body.textContent = "";
-        for (const sec of SETTINGS_SCHEMA) {
-          const h = doc.createElement("div");
+        SETTINGS_SCHEMA.forEach((sec, si) => {
+          const group = doc.createElement("div");
+          group.className = "ng-panel-group";
+          group.setAttribute("role", "group");
+          const h = doc.createElement("h3");
           h.className = "ng-panel-section";
+          h.id = `${uid}-sec-${si}`;
           h.textContent = sec.section;
-          body.appendChild(h);
+          group.setAttribute("aria-labelledby", h.id);
+          group.appendChild(h);
           for (const item of sec.items) {
-            const row = doc.createElement("label");
+            const id = `${uid}-${item.key}`;
+            const row = doc.createElement("div");
             row.className = `ng-row ng-row-${item.type}`;
-            const name = doc.createElement("span");
+            const name = doc.createElement("label");
             name.className = "ng-row-name";
+            name.htmlFor = id;
             name.textContent = item.label;
             row.appendChild(name);
             const value = state.settings[item.key];
             if (item.type === "slider") {
-              const out = doc.createElement("span");
+              const out = doc.createElement("output");
               out.className = "ng-row-value";
-              const fmt = (v) => (item.key === "sphereGap" ? `+${Math.round(v * 100)} %` : item.max > 1 ? `×${Number(v).toFixed(1)}` : `${Math.round(v * 100)} %`);
-              out.textContent = fmt(value);
+              out.htmlFor = id;
+              // La valeur est annoncée par le curseur lui-même (aria-valuetext) : pas de doublon.
+              out.setAttribute("aria-hidden", "true");
+              const fmt = (v) => (item.key === "sphereGap" ? `+${Math.round(v * 100)} %` : item.max > 1 ? `×${Number(v).toFixed(1).replace(".", ",")}` : `${Math.round(v * 100)} %`);
               const input = doc.createElement("input");
               input.type = "range";
+              input.id = id;
               input.min = String(item.min);
               input.max = String(item.max);
               input.step = String(item.step);
               input.value = String(value);
+              const sync = () => {
+                const v = Number(input.value);
+                out.textContent = fmt(v);
+                input.setAttribute("aria-valuetext", fmt(v).replace("×", "fois ").replace("+", "plus "));
+                // Partie remplie de la piste, du début jusqu'à la poignée.
+                input.style.setProperty("--ng-fill", `${((v - item.min) / (item.max - item.min)) * 100}%`);
+              };
+              sync();
               input.addEventListener("input", () => {
-                out.textContent = fmt(input.value);
+                sync();
                 applySettings({ [item.key]: Number(input.value) });
               });
               row.append(out, input);
             } else if (item.type === "select") {
               const sel = doc.createElement("select");
+              sel.id = id;
               for (const [v, label] of item.options) {
                 const o = doc.createElement("option");
                 o.value = v;
@@ -1247,19 +1311,25 @@ void main() {
             } else if (item.type === "toggle") {
               const box = doc.createElement("input");
               box.type = "checkbox";
+              box.id = id;
+              box.setAttribute("role", "switch");
               box.checked = !!value;
               box.addEventListener("change", () => applySettings({ [item.key]: box.checked }));
               row.appendChild(box);
             }
-            body.appendChild(row);
+            group.appendChild(row);
           }
-        }
+          body.appendChild(group);
+        });
         const reset = doc.createElement("button");
+        reset.type = "button";
         reset.className = "ng-panel-reset";
         reset.textContent = "Réinitialiser";
         reset.addEventListener("click", () => {
           applySettings(DEFAULT_SETTINGS);
           fill();
+          const again = body.querySelector(".ng-panel-reset");
+          if (again) again.focus();
         });
         body.appendChild(reset);
       };
@@ -1724,18 +1794,53 @@ void main() {
 .ng-card-title { font-size: 14px; font-weight: 600; margin-bottom: 4px; color: var(--text-normal, #dadada); }
 .ng-card-path { font-size: 11px; color: var(--text-muted, #a3a3a3); margin-bottom: 2px; word-break: break-all; }
 .ng-card button { margin-top: 10px; }
-.ng-panel { position: absolute; right: 16px; top: 54px; width: 260px; max-height: calc(100% - 80px); display: flex; flex-direction: column; border-radius: 10px; background: var(--background-secondary, #242424); border: 1px solid var(--background-modifier-border, #363636); box-shadow: 0 8px 30px rgba(0,0,0,0.35); opacity: 0; transform: translateY(-6px); transition: opacity .18s, transform .18s; pointer-events: none; z-index: 5; }
-.ng-panel.ng-show { opacity: 1; transform: none; pointer-events: auto; }
-.ng-panel-head { display: flex; align-items: center; justify-content: space-between; padding: 10px 12px 8px 14px; font-size: 13px; font-weight: 600; color: var(--text-normal, #dadada); border-bottom: 1px solid var(--background-modifier-border, #363636); }
-.ng-panel-close { font: inherit; font-size: 16px; line-height: 1; color: var(--text-muted, #a3a3a3); background: none; border: 0; padding: 2px 6px; cursor: pointer; box-shadow: none; }
-.ng-panel-body { overflow-y: auto; padding: 4px 14px 14px; }
-.ng-panel-section { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-faint, #777); margin: 14px 0 6px; }
-.ng-row { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 4px 8px; margin: 8px 0; font-size: 12px; color: var(--text-normal, #dadada); cursor: default; }
-.ng-row-value { font-size: 11px; color: var(--text-muted, #a3a3a3); font-variant-numeric: tabular-nums; }
-.ng-row input[type=range] { grid-column: 1 / -1; width: 100%; margin: 0; accent-color: var(--interactive-accent, #8a5cf5); }
-.ng-row select { font: inherit; font-size: 12px; color: var(--text-normal, #dadada); background: var(--background-modifier-form-field, #2a2a2a); border: 1px solid var(--background-modifier-border, #363636); border-radius: 5px; padding: 3px 6px; }
-.ng-row input[type=checkbox] { accent-color: var(--interactive-accent, #8a5cf5); width: 15px; height: 15px; }
-.ng-panel-reset { margin-top: 14px; width: 100%; font: inherit; font-size: 12px; color: var(--text-normal, #dadada); background: var(--interactive-normal, #363636); border: 1px solid var(--background-modifier-border, #363636); border-radius: 6px; padding: 6px; cursor: pointer; }
+.ng-panel { position: absolute; right: 16px; top: 54px; width: 280px; max-height: calc(100% - 80px); display: flex; flex-direction: column; border-radius: 10px; background: var(--background-secondary, #242424); border: 1px solid var(--background-modifier-border, #363636); box-shadow: 0 8px 30px rgba(0,0,0,0.35); opacity: 0; visibility: hidden; transform: translateY(-6px); transition: opacity .18s, transform .18s, visibility 0s linear .18s; pointer-events: none; z-index: 5; }
+.ng-panel.ng-show { opacity: 1; visibility: visible; transform: none; pointer-events: auto; transition: opacity .18s, transform .18s, visibility 0s; }
+.ng-panel-head { display: flex; align-items: center; justify-content: space-between; padding: 6px 6px 6px 16px; border-bottom: 1px solid var(--background-modifier-border, #363636); }
+.ng-root .ng-panel-title { margin: 0; font-size: 14px; font-weight: 600; line-height: 1.3; color: var(--text-normal, #dadada); }
+.ng-root .ng-panel-close { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; padding: 0; font: inherit; font-size: 20px; line-height: 1; color: var(--text-normal, #dadada); background: none; border: 0; border-radius: 6px; cursor: pointer; box-shadow: none; }
+.ng-root .ng-panel-close:hover { background: var(--interactive-hover, #3f3f3f); }
+.ng-panel-body { overflow-y: auto; padding: 0 16px 16px; overscroll-behavior: contain; }
+.ng-panel-group { margin: 0; padding: 0; border: 0; }
+.ng-root .ng-panel-section { margin: 18px 0 4px; font-size: 11px; font-weight: 600; line-height: 1.4; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-muted, #a3a3a3); }
+.ng-row { display: grid; grid-template-columns: 1fr auto; align-items: center; column-gap: 12px; min-height: 32px; font-size: 13px; line-height: 1.3; color: var(--text-normal, #dadada); }
+.ng-row-slider { grid-template-rows: auto 28px; row-gap: 2px; margin: 6px 0 4px; }
+.ng-row-name { cursor: pointer; }
+.ng-row-value { font-size: 12px; color: var(--text-muted, #a3a3a3); font-variant-numeric: tabular-nums; }
+.ng-root .ng-panel input[type=range] { grid-column: 1 / -1; -webkit-appearance: none; appearance: none; width: 100%; height: 28px; margin: 0; padding: 0; background: transparent; border: 0; box-shadow: none; cursor: pointer; --ng-track: #7a7a7a; --ng-accent: var(--interactive-accent, #8a5cf5); }
+.ng-root .ng-panel input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; border: 0; background: linear-gradient(to right, var(--ng-accent) 0 var(--ng-fill, 0%), var(--ng-track) var(--ng-fill, 0%) 100%); }
+.ng-root .ng-panel input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; border: 0; background: var(--ng-track); }
+.ng-root .ng-panel input[type=range]::-moz-range-progress { height: 4px; border-radius: 2px; background: var(--ng-accent); }
+.ng-root .ng-panel input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: 18px; height: 18px; margin-top: -7px; border-radius: 50%; background: #ffffff; border: 2px solid var(--ng-accent); box-shadow: 0 1px 3px rgba(0,0,0,0.5); cursor: grab; transform: none; }
+.ng-root .ng-panel input[type=range]::-moz-range-thumb { width: 14px; height: 14px; border-radius: 50%; background: #ffffff; border: 2px solid var(--ng-accent); box-shadow: 0 1px 3px rgba(0,0,0,0.5); cursor: grab; }
+.ng-root .ng-panel input[type=range]:active::-webkit-slider-thumb { cursor: grabbing; transform: scale(1.1); }
+.ng-root .ng-panel select { min-height: 32px; max-width: 150px; font: inherit; font-size: 13px; color: var(--text-normal, #dadada); background-color: var(--background-modifier-form-field, #2a2a2a); border: 1px solid #7a7a7a; border-radius: 6px; padding: 4px 8px; cursor: pointer; }
+.ng-root .ng-panel input[type=checkbox] { width: 20px; height: 20px; margin: 0; accent-color: var(--interactive-accent, #8a5cf5); cursor: pointer; }
+.ng-root .ng-panel-reset { margin-top: 18px; width: 100%; min-height: 36px; font: inherit; font-size: 13px; color: var(--text-normal, #dadada); background: var(--interactive-normal, #363636); border: 1px solid #7a7a7a; border-radius: 6px; padding: 6px; cursor: pointer; }
+.ng-root .ng-panel-reset:hover { background: var(--interactive-hover, #3f3f3f); }
+.ng-root .ng-panel :focus { outline: none; }
+.ng-root .ng-panel :focus-visible, .ng-root .ng-controls button:focus-visible, .ng-root .ng-dimswitch button:focus-visible, .ng-root .ng-card button:focus-visible, .ng-root .ng-legend-row:focus-visible { outline: 2px solid var(--interactive-accent, #8a5cf5); outline-offset: 2px; box-shadow: 0 0 0 4px rgba(0,0,0,0.6); }
+.ng-root .ng-panel input[type=range]:focus-visible { outline-offset: 0; border-radius: 6px; }
+.ng-root .ng-panel input[type=range]:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 3px var(--background-secondary, #242424), 0 0 0 5px var(--interactive-accent, #8a5cf5); }
+@media (pointer: coarse) {
+  .ng-root .ng-panel-close { width: 44px; height: 44px; }
+  .ng-row { min-height: 44px; }
+  .ng-row-slider { grid-template-rows: auto 44px; }
+  .ng-root .ng-panel input[type=range] { height: 44px; }
+  .ng-root .ng-panel input[type=range]::-webkit-slider-thumb { width: 26px; height: 26px; margin-top: -11px; }
+  .ng-root .ng-panel select { min-height: 44px; }
+  .ng-root .ng-panel input[type=checkbox] { width: 24px; height: 24px; }
+  .ng-root .ng-panel-reset { min-height: 44px; }
+  .ng-legend-row { min-height: 32px; }
+}
+.is-mobile .ng-root .ng-panel-close, .ng-root.ng-mobile .ng-panel-close { width: 44px; height: 44px; }
+.is-mobile .ng-root .ng-row, .ng-root.ng-mobile .ng-row { min-height: 44px; }
+.is-mobile .ng-root .ng-row-slider, .ng-root.ng-mobile .ng-row-slider { grid-template-rows: auto 44px; }
+.is-mobile .ng-root .ng-panel input[type=range], .ng-root.ng-mobile .ng-panel input[type=range] { height: 44px; }
+.is-mobile .ng-root .ng-panel select, .ng-root.ng-mobile .ng-panel select, .is-mobile .ng-root .ng-panel-reset, .ng-root.ng-mobile .ng-panel-reset { min-height: 44px; }
+@media (prefers-reduced-motion: reduce) {
+  .ng-panel, .ng-panel.ng-show, .ng-card, .ng-legend-row { transition: none; }
+}
 .ng-narrow .ng-panel { left: 12px; right: 12px; width: auto; top: auto; bottom: 12px; max-height: 60%; }
 `;
 
