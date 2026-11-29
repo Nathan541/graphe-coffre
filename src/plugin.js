@@ -100,6 +100,24 @@ class GrapheCoffrePlugin extends obsidian.Plugin {
       this.registerEvent(this.app.vault.on("rename", refresh));
       this.registerEvent(this.app.metadataCache.on("resolved", refresh));
     });
+    // Clic sur un dossier dans l'explorateur de fichiers : le graphe ouvert fait le focus dessus.
+    if (typeof document !== "undefined") this.registerDomEvent(document, "click", (ev) => this.onExplorerClick(ev), true);
+  }
+
+  onExplorerClick(ev) {
+    const target = ev.target;
+    const title = target && target.closest ? target.closest(".nav-folder-title") : null;
+    if (!title) return;
+    const path = title.getAttribute("data-path");
+    // La racine du coffre (« / ») n'est pas un dossier du graphe : elle ramène à la vue d'ensemble.
+    this.focusFolder(path && path !== "/" ? path : "");
+  }
+
+  focusFolder(path) {
+    for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE)) {
+      const view = leaf.view;
+      if (view instanceof GraphView && view.graph && view.graph.focusFolder) view.graph.focusFolder(path);
+    }
   }
 
   onunload() {

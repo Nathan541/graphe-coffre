@@ -672,6 +672,9 @@ void main() {
       neighbors: null,
       selected: -1,
       focusGroup: -1,
+      focusSet: null,
+      focusKey: null,
+      focusAnchor: -1,
       distanceGoal: null,
       distanceBeforeFocus: null,
       hover: -1,
@@ -711,6 +714,9 @@ void main() {
       computeAnchors();
       state.selected = -1;
       state.focusGroup = -1;
+      state.focusSet = null;
+      state.focusKey = null;
+      state.focusAnchor = -1;
       state.distanceGoal = null;
       state.distanceBeforeFocus = null;
       buildGeometry();
@@ -835,14 +841,13 @@ void main() {
       if (!silent && opts.onSettingsChange) opts.onSettingsChange(Object.assign({}, next));
     }
 
-    // Nœuds mis en avant par le focus sur un dossier de la légende (sans sélection en cours).
+    // Nœuds mis en avant par le focus sur un dossier (légende ou explorateur de fichiers).
     function inFocus(i) {
-      const f = state.focusGroup;
-      return f >= 0 && state.graph.nodes[i] && state.graph.nodes[i].group === f;
+      return !!state.focusSet && state.focusSet.has(i);
     }
     function updateHighlight() {
       const sel = state.selected;
-      const focus = sel < 0 && state.focusGroup >= 0;
+      const focus = sel < 0 && !!state.focusSet;
       const N = state.nodeCount;
       const nodeHi = new Float32Array(N);
       const keep = new Set();
@@ -936,10 +941,10 @@ void main() {
       if (state.selected >= 0) return i === state.selected || state.neighbors[state.selected].has(i);
       if (i === state.hover) return true;
       // Focus : seules les étiquettes du dossier choisi restent, notes comprises si elles sont peu nombreuses.
-      if (state.focusGroup >= 0) {
+      if (state.focusSet) {
         if (!inFocus(i)) return false;
         if (state.settings.labels === "aucune") return false;
-        if (n.kind === "folder" && n.parent === 0) return true;
+        if ((n.kind === "folder" && n.parent === 0) || i === state.focusAnchor) return true;
         return state.settings.labels === "toutes" || (state.focusCount || 0) <= 12;
       }
       const mode = state.settings.labels;
@@ -1071,14 +1076,12 @@ void main() {
       });
     }
 
-    // Centre de gravité et rayon des nœuds d'un groupe (dossier de premier niveau ou « Racine »).
-    function groupBounds(gi) {
+    // Centre de gravité et rayon d'un ensemble de nœuds.
+    function boundsOf(set) {
       const P = state.layout.positions;
-      const nodes = state.graph.nodes;
       const c = [0, 0, 0];
       let count = 0;
-      for (let i = 0; i < nodes.length; i++) {
-        if (nodes[i].group !== gi) continue;
+      for (const i of set) {
         c[0] += P[i * 3];
         c[1] += P[i * 3 + 1];
         c[2] += P[i * 3 + 2];
@@ -1089,20 +1092,18 @@ void main() {
       c[1] /= count;
       c[2] /= count;
       let r = 0;
-      for (let i = 0; i < nodes.length; i++) {
-        if (nodes[i].group !== gi) continue;
-        r = Math.max(r, Math.hypot(P[i * 3] - c[0], P[i * 3 + 1] - c[1], P[i * 3 + 2] - c[2]));
-      }
+      for (const i of set) r = Math.max(r, Math.hypot(P[i * 3] - c[0], P[i * 3 + 1] - c[1], P[i * 3 + 2] - c[2]));
       return { center: c, radius: r, count };
     }
-    // Focus sur un dossier de la légende : caméra centrée et rapprochée, le reste atténué. -1 annule.
-    function focusGroup(gi) {
-      const G = state.graph.groups.length;
-      const next = gi >= 0 && gi < G ? gi : -1;
-      const b = next >= 0 ? groupBounds(next) : null;
-      if (next >= 0 && !b) return;
-      if (next >= 0 && state.focusGroup < 0) state.distanceBeforeFocus = state.distanceGoal != null ? state.distanceGoal : state.distance;
-      state.focusGroup = next;
+    // Focus : caméra centrée et rapprochée sur un ensemble de nœuds, le reste atténué. null annule.
+    function setFocus(key, set, group, anchor) {
+      const b = set && set.size ? boundsOf(set) : null;
+      if (key && !b) return false;
+      if (b && !state.focusSet) state.distanceBeforeFocus = state.distanceGoal != null ? state.distanceGoal : state.distance;
+      state.focusKey = b ? key : null;
+      state.focusSet = b ? set : null;
+      state.focusGroup = b ? group : -1;
+      state.focusAnchor = b ? anchor : -1;
       state.selected = -1;
       if (b) {
         state.focusCount = b.count;
@@ -1116,6 +1117,33 @@ void main() {
       updateHighlight();
       renderCard();
       poke();
+      return true;
+    }
+    // Focus sur un groupe de la légende (dossier de premier niveau ou « Racine »). -1 annule.
+    function focusGroup(gi) {
+      const nodes = state.graph.nodes;
+      if (!(gi >= 0 && gi < state.graph.groups.length)) return setFocus(null);
+      const set = new Set();
+      for (let i = 0; i < nodes.length; i++) if (nodes[i].group === gi) set.add(i);
+      const top = nodes.findIndex((n) => n.kind === "folder" && n.parent === 0 && n.group === gi);
+      return setFocus(`group:${gi}`, set, gi, top);
+    }
+    // Focus sur un dossier du coffre (sous-dossiers compris), par son chemin. Le même chemin une
+    // seconde fois, ou un chemin vide ou inconnu, revient à la vue d'ensemble.
+    function focusFolder(path) {
+      const nodes = state.graph.nodes;
+      const fi = path ? nodes.findIndex((n) => n.kind === "folder" && n.path === path) : -1;
+      if (fi < 0) return setFocus(null);
+      if (nodes[fi].parent === 0) {
+        const gi = nodes[fi].group;
+        return focusGroup(state.focusGroup === gi ? -1 : gi);
+      }
+      const key = `dir:${path}`;
+      if (state.focusKey === key) return setFocus(null);
+      const set = new Set();
+      const prefix = `${path}/`;
+      for (let i = 0; i < nodes.length; i++) if (nodes[i].path === path || nodes[i].path.startsWith(prefix)) set.add(i);
+      return setFocus(key, set, -1, fi);
     }
 
     function toggleFlat() {
@@ -1256,9 +1284,12 @@ void main() {
     }
     function select(i) {
       // Toucher le vide, ou un nœud hors du dossier mis en avant : le focus est levé.
-      if (state.focusGroup >= 0 && (i < 0 || state.graph.nodes[i].group !== state.focusGroup)) {
-        if (i < 0) return focusGroup(-1);
+      if (state.focusSet && (i < 0 || !state.focusSet.has(i))) {
+        if (i < 0) return setFocus(null);
         state.focusGroup = -1;
+        state.focusSet = null;
+        state.focusKey = null;
+        state.focusAnchor = -1;
         state.distanceGoal = state.distanceBeforeFocus;
         state.distanceBeforeFocus = null;
       }
@@ -1266,8 +1297,8 @@ void main() {
       if (i >= 0) {
         const P = state.layout.positions;
         state.targetGoal = [P[i * 3], P[i * 3 + 1], P[i * 3 + 2]];
-      } else if (state.focusGroup >= 0) {
-        const b = groupBounds(state.focusGroup);
+      } else if (state.focusSet) {
+        const b = boundsOf(state.focusSet);
         state.targetGoal = b ? b.center.slice() : [0, 0, 0];
       } else state.targetGoal = [0, 0, 0];
       updateHighlight();
@@ -1459,8 +1490,8 @@ void main() {
           const P = state.layout.positions;
           const i = state.selected;
           state.targetGoal = [P[i * 3], P[i * 3 + 1], P[i * 3 + 2]];
-        } else if (state.focusGroup >= 0) {
-          const b = groupBounds(state.focusGroup);
+        } else if (state.focusSet) {
+          const b = boundsOf(state.focusSet);
           if (b) state.targetGoal = b.center.slice();
         }
       }
@@ -1590,7 +1621,9 @@ void main() {
       setGraph,
       select,
       focusGroup,
+      focusFolder,
       getFocusGroup: () => state.focusGroup,
+      getFocusKey: () => state.focusKey,
       toggleFlat,
       toggleMotion,
       toggleSettings,

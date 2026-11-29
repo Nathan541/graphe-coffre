@@ -27,6 +27,10 @@ class Component {
   registerEvent(ref) {
     this._events.push(ref);
   }
+  registerDomEvent(el, type, cb) {
+    this._dom = this._dom || [];
+    this._dom.push({ el, type, cb });
+  }
 }
 class Plugin extends Component {
   constructor(app) {
@@ -222,4 +226,24 @@ test("menu de l'onglet : actions du graphe", () => {
   const again = [];
   view.onPaneMenu({ addItem(cb) { const it = { setTitle(t) { this.title = t; return this; }, setIcon() { return this; }, onClick() { return this; } }; cb(it); again.push(it.title); return this; } }, "more-options");
   assert.deepEqual(again, ["Passer en 3D", "Animer", "Réglages du graphe"]);
+});
+
+test("clic sur un dossier de l'explorateur : focus transmis au graphe ouvert", async () => {
+  globalThis.document = globalThis.document || {};
+  const app = fakeApp(["P/A/x.md"], {});
+  const plugin = new Plugin_(app);
+  await plugin.onload();
+  const view = new I.GraphView({ app }, plugin);
+  const calls = [];
+  view.graph = { focusFolder: (p) => calls.push(p) };
+  app.workspace.getLeavesOfType = () => [{ view }];
+  const click = (path, cls = ".nav-folder-title") => ({
+    target: { closest: (sel) => (sel === cls ? { getAttribute: () => path } : null) }
+  });
+  plugin.onExplorerClick(click("P/A"));
+  plugin.onExplorerClick(click("/"));
+  plugin.onExplorerClick({ target: { closest: () => null } });
+  assert.deepEqual(calls, ["P/A", ""]);
+  assert.equal(plugin._dom[0].type, "click");
+  plugin.onunload();
 });
