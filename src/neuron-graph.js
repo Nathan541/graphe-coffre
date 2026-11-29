@@ -671,6 +671,9 @@ void main() {
       starCount: 0,
       neighbors: null,
       selected: -1,
+      focusGroup: -1,
+      distanceGoal: null,
+      distanceBeforeFocus: null,
       hover: -1,
       yaw: 0.6,
       pitch: 0.32,
@@ -707,6 +710,9 @@ void main() {
       state.layout = layoutGraph(nextGraph, opts.seed, state.settings.spacing);
       computeAnchors();
       state.selected = -1;
+      state.focusGroup = -1;
+      state.distanceGoal = null;
+      state.distanceBeforeFocus = null;
       buildGeometry();
       buildLabels();
       renderHud();
@@ -829,12 +835,21 @@ void main() {
       if (!silent && opts.onSettingsChange) opts.onSettingsChange(Object.assign({}, next));
     }
 
+    // Nœuds mis en avant par le focus sur un dossier de la légende (sans sélection en cours).
+    function inFocus(i) {
+      const f = state.focusGroup;
+      return f >= 0 && state.graph.nodes[i] && state.graph.nodes[i].group === f;
+    }
     function updateHighlight() {
       const sel = state.selected;
+      const focus = sel < 0 && state.focusGroup >= 0;
       const N = state.nodeCount;
       const nodeHi = new Float32Array(N);
       const keep = new Set();
-      if (sel < 0) nodeHi.fill(1);
+      if (focus) {
+        for (let i = 0; i < N; i++) if (inFocus(i)) keep.add(i);
+        for (const i of keep) nodeHi[i] = 1;
+      } else if (sel < 0) nodeHi.fill(1);
       else {
         keep.add(sel);
         for (const n of state.neighbors[sel]) keep.add(n);
@@ -847,7 +862,10 @@ void main() {
       const E = state.graph.edges.length;
       for (let i = 0; i < keys.length; i++) {
         const k = keys[i];
-        if (sel < 0) lineHi[i] = 1;
+        if (focus) {
+          const e = k < E ? state.graph.edges[k] : null;
+          lineHi[i] = e && keep.has(e.source) && keep.has(e.target) ? 1 : 0;
+        } else if (sel < 0) lineHi[i] = 1;
         else if (k < E) {
           const e = state.graph.edges[k];
           lineHi[i] = e.source === sel || e.target === sel ? 1 : 0;
@@ -855,7 +873,8 @@ void main() {
       }
       gl.bindBuffer(gl.ARRAY_BUFFER, lineHiBuf);
       gl.bufferData(gl.ARRAY_BUFFER, lineHi, gl.DYNAMIC_DRAW);
-      state.dimGoal = sel < 0 ? 1 : 0.1;
+      state.dimGoal = focus ? 0.12 : sel < 0 ? 1 : 0.1;
+      syncLegendFocus();
     }
 
     // --- Étiquettes ---
@@ -916,6 +935,13 @@ void main() {
       const n = state.graph.nodes[i];
       if (state.selected >= 0) return i === state.selected || state.neighbors[state.selected].has(i);
       if (i === state.hover) return true;
+      // Focus : seules les étiquettes du dossier choisi restent, notes comprises si elles sont peu nombreuses.
+      if (state.focusGroup >= 0) {
+        if (!inFocus(i)) return false;
+        if (state.settings.labels === "aucune") return false;
+        if (n.kind === "folder" && n.parent === 0) return true;
+        return state.settings.labels === "toutes" || (state.focusCount || 0) <= 12;
+      }
       const mode = state.settings.labels;
       if (mode === "aucune") return false;
       if (n.kind === "root") return false;
@@ -965,15 +991,30 @@ void main() {
       dot.style.color = LEGEND_DOT;
       legendTitle.appendChild(dot);
       legend.appendChild(legendTitle);
-      g.groups.forEach((grp) => {
+      state.legendRows = [];
+      g.groups.forEach((grp, gi) => {
         const row = doc.createElement("div");
         row.className = "ng-legend-row";
+        row.setAttribute("role", "button");
+        row.setAttribute("tabindex", "0");
+        row.title = grp.name === "Racine" ? "Notes et fichiers à la racine du coffre" : `Dossier « ${grp.name} »`;
         const dot = doc.createElement("i");
         const name = doc.createElement("span");
         name.textContent = grp.name;
         row.append(dot, name);
+        // Clic ou toucher : focus sur le dossier ; second clic : retour à la vue d'ensemble.
+        row.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          focusGroup(state.focusGroup === gi ? -1 : gi);
+        });
+        row.addEventListener("keydown", (ev) => {
+          if (ev.key !== "Enter" && ev.key !== " ") return;
+          ev.preventDefault();
+          focusGroup(state.focusGroup === gi ? -1 : gi);
+        });
         legend.appendChild(row);
         state.legendSwatches.push(dot);
+        state.legendRows.push(row);
       });
       state.legendEl = legend;
       const controls = doc.createElement("div");
@@ -1016,7 +1057,65 @@ void main() {
       state.card = card;
       state.panelEl = panel;
       paintLegend();
+      syncLegendFocus();
       renderCard();
+    }
+
+    function syncLegendFocus() {
+      const rows = state.legendRows || [];
+      const f = state.focusGroup;
+      if (state.legendEl) state.legendEl.classList.toggle("ng-focusing", f >= 0);
+      rows.forEach((row, k) => {
+        row.classList.toggle("ng-on", k === f);
+        row.setAttribute("aria-pressed", k === f ? "true" : "false");
+      });
+    }
+
+    // Centre de gravité et rayon des nœuds d'un groupe (dossier de premier niveau ou « Racine »).
+    function groupBounds(gi) {
+      const P = state.layout.positions;
+      const nodes = state.graph.nodes;
+      const c = [0, 0, 0];
+      let count = 0;
+      for (let i = 0; i < nodes.length; i++) {
+        if (nodes[i].group !== gi) continue;
+        c[0] += P[i * 3];
+        c[1] += P[i * 3 + 1];
+        c[2] += P[i * 3 + 2];
+        count++;
+      }
+      if (!count) return null;
+      c[0] /= count;
+      c[1] /= count;
+      c[2] /= count;
+      let r = 0;
+      for (let i = 0; i < nodes.length; i++) {
+        if (nodes[i].group !== gi) continue;
+        r = Math.max(r, Math.hypot(P[i * 3] - c[0], P[i * 3 + 1] - c[1], P[i * 3 + 2] - c[2]));
+      }
+      return { center: c, radius: r, count };
+    }
+    // Focus sur un dossier de la légende : caméra centrée et rapprochée, le reste atténué. -1 annule.
+    function focusGroup(gi) {
+      const G = state.graph.groups.length;
+      const next = gi >= 0 && gi < G ? gi : -1;
+      const b = next >= 0 ? groupBounds(next) : null;
+      if (next >= 0 && !b) return;
+      if (next >= 0 && state.focusGroup < 0) state.distanceBeforeFocus = state.distanceGoal != null ? state.distanceGoal : state.distance;
+      state.focusGroup = next;
+      state.selected = -1;
+      if (b) {
+        state.focusCount = b.count;
+        state.targetGoal = b.center.slice();
+        state.distanceGoal = Math.min(4, Math.max(0.9, b.radius * 2.6 + 0.35));
+      } else {
+        state.targetGoal = [0, 0, 0];
+        state.distanceGoal = state.distanceBeforeFocus || 2.35;
+        state.distanceBeforeFocus = null;
+      }
+      updateHighlight();
+      renderCard();
+      poke();
     }
 
     function toggleFlat() {
@@ -1156,10 +1255,20 @@ void main() {
       }
     }
     function select(i) {
+      // Toucher le vide, ou un nœud hors du dossier mis en avant : le focus est levé.
+      if (state.focusGroup >= 0 && (i < 0 || state.graph.nodes[i].group !== state.focusGroup)) {
+        if (i < 0) return focusGroup(-1);
+        state.focusGroup = -1;
+        state.distanceGoal = state.distanceBeforeFocus;
+        state.distanceBeforeFocus = null;
+      }
       state.selected = i;
       if (i >= 0) {
         const P = state.layout.positions;
         state.targetGoal = [P[i * 3], P[i * 3 + 1], P[i * 3 + 2]];
+      } else if (state.focusGroup >= 0) {
+        const b = groupBounds(state.focusGroup);
+        state.targetGoal = b ? b.center.slice() : [0, 0, 0];
       } else state.targetGoal = [0, 0, 0];
       updateHighlight();
       renderCard();
@@ -1204,6 +1313,7 @@ void main() {
         drag = { x, y, startX: x, startY: y, moved: false, button: ev.button };
       } else if (pointers.size === 2) {
         const [a, b] = [...pointers.values()];
+        state.distanceGoal = null;
         pinch = { d: Math.hypot(a[0] - b[0], a[1] - b[1]), distance: state.distance };
         drag = null;
       }
@@ -1216,6 +1326,7 @@ void main() {
         const [a, b] = [...pointers.values()];
         const d = Math.hypot(a[0] - b[0], a[1] - b[1]);
         state.distance = Math.min(9, Math.max(0.6, pinch.distance * (pinch.d / Math.max(1, d))));
+        state.distanceGoal = null;
         poke();
         return;
       }
@@ -1255,6 +1366,7 @@ void main() {
     }
     function onWheel(ev) {
       ev.preventDefault();
+      state.distanceGoal = null;
       state.distance = Math.min(9, Math.max(0.6, state.distance * Math.exp(ev.deltaY * 0.0012)));
       poke();
     }
@@ -1347,6 +1459,9 @@ void main() {
           const P = state.layout.positions;
           const i = state.selected;
           state.targetGoal = [P[i * 3], P[i * 3 + 1], P[i * 3 + 2]];
+        } else if (state.focusGroup >= 0) {
+          const b = groupBounds(state.focusGroup);
+          if (b) state.targetGoal = b.center.slice();
         }
       }
       if (state.needsGeometry) {
@@ -1358,6 +1473,13 @@ void main() {
       state.motion += (state.motionGoal - state.motion) * ease * 0.5;
       state.dim += (state.dimGoal - state.dim) * ease * 0.7;
       for (let k = 0; k < 3; k++) state.target[k] += (state.targetGoal[k] - state.target[k]) * ease * 0.5;
+      if (state.distanceGoal != null) {
+        state.distance += (state.distanceGoal - state.distance) * ease * 0.5;
+        if (Math.abs(state.distanceGoal - state.distance) < 0.002) {
+          state.distance = state.distanceGoal;
+          state.distanceGoal = null;
+        }
+      }
       const idle = state.time - state.lastInteraction > 2.5;
       if (state.flatGoal) {
         state.yaw += (Math.round(state.yaw / (Math.PI * 2)) * Math.PI * 2 - state.yaw) * ease * 0.5;
@@ -1467,6 +1589,8 @@ void main() {
     return {
       setGraph,
       select,
+      focusGroup,
+      getFocusGroup: () => state.focusGroup,
       toggleFlat,
       toggleMotion,
       toggleSettings,
@@ -1522,7 +1646,10 @@ void main() {
 .ng-bar span { flex: 1; min-width: 0; }
 .ng-legend-title { font-size: 26px; font-weight: 700; letter-spacing: -0.01em; color: var(--text-normal, #f2f2f2); margin: 0 0 6px; }
 .ng-legend-dot { font-weight: 800; }
-.ng-legend-row { display: flex; align-items: center; gap: 8px; margin: 4px 0; }
+.ng-legend-row { display: flex; align-items: center; gap: 8px; margin: 0 -6px; padding: 4px 6px; border-radius: 6px; cursor: pointer; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; touch-action: manipulation; transition: opacity .2s, color .2s, background .2s; }
+.ng-legend-row:hover { color: var(--text-normal, #dadada); }
+.ng-legend.ng-focusing .ng-legend-row { opacity: 0.45; }
+.ng-legend.ng-focusing .ng-legend-row.ng-on { opacity: 1; color: var(--text-normal, #dadada); font-weight: 600; background: var(--background-modifier-hover, rgba(255,255,255,0.07)); }
 .ng-legend-row i { width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
 .ng-controls { position: absolute; right: 16px; top: 14px; display: flex; gap: 6px; }
 .ng-controls button, .ng-card button { font: inherit; font-size: 12px; color: var(--text-normal, #dadada); background: var(--interactive-normal, #363636); border: 1px solid var(--background-modifier-border, #363636); border-radius: var(--button-radius, 6px); padding: 5px 11px; cursor: pointer; box-shadow: none; }

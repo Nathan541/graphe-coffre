@@ -14,6 +14,7 @@ Module Obsidian qui affiche le coffre en graphe 3D : filaments courbes aux coule
 
 - Ouvrir : icône en orbite dans la barre latérale, ou commande « Graphe du coffre : Ouvrir le graphe du coffre ».
 - Tourner : glisser. Zoomer : molette ou pincement. En 2D, glisser déplace la vue.
+- Toucher ou cliquer un nom de la légende : focus sur ce dossier (caméra centrée sur ses nœuds, le reste atténué). « Racine » regroupe les notes et fichiers posés directement à la racine du coffre. Un second toucher sur le même nom, ou un toucher dans le vide, revient à la vue d'ensemble.
 - Toucher ou cliquer un nœud : ses voisins ressortent et une fiche apparaît. « Ouvrir », ou un second toucher, ouvre la note dans un nouvel onglet.
 - « Passer en 2D / 3D », « Figer / Animer » et « Réglages » en haut de la vue sur ordinateur, et dans le menu « ••• » de l'onglet (seul accès sur mobile, où les boutons sont masqués et la légende remontée au-dessus de la barre de navigation).
 - Réglages (enregistrés dans `data.json` du module) : fond (Gris Claude, Crépuscule, Nuit, Noir pur, thème Obsidian) et assombrissement, courbure, ondulation et opacité des liens, taille des nœuds, noms affichés, espacement, poussière, sphère et sa distance, rotation automatique, légende.
