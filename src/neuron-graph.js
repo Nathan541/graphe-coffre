@@ -158,11 +158,19 @@
   const NUM_MIN_PX = 9;
   const NUM_BASE_PX = 32;
   const NUM_REF_DEPTH = 2.35;
-  // Étiquettes des autres nœuds : taille à la vue de départ, puis même loi de profondeur.
-  const LABEL_BASE_PX = 11;
-  const LABEL_FOLDER_PX = 12;
-  const LABEL_SELECTED_PX = 13;
-  const LABEL_MIN_PX = 8;
+  // Hiérarchie des noms : le titre sous le numéro d'un dossier de premier niveau mesure
+  // NUM_TITLE_EM × la taille du numéro (≈ 11,5 px à la vue de départ) ; chaque niveau plus bas
+  // dans l'arborescence perd 1 px, jusqu'à un plancher. Même loi de zoom pour tous.
+  const NUM_TITLE_EM = 0.36;
+  const LABEL_LEVEL_PX = [NUM_BASE_PX * NUM_TITLE_EM, 10.5, 9.5, 8.5];
+  const LABEL_MIN_PX = 7;
+  // Niveau d'un nœud : nombre de segments de son chemin (« 2 Domaines/Casquette » → 2,
+  // une note dedans → 3). Une note posée à la racine compte comme un niveau 2.
+  function labelLevel(n) {
+    if (!n.path) return 1;
+    const depth = n.path.split("/").length;
+    return n.kind === "folder" ? depth : Math.max(2, depth);
+  }
   function folderNumber(name, group) {
     const m = /^\s*(\d+)/.exec(String(name));
     const n = m ? Number(m[1]) : group + 1;
@@ -1715,6 +1723,16 @@ void main() {
       const P = state.anchors;
       const cssW = state.width / state.dpr;
       const cssH = state.height / state.dpr;
+      // Profondeur de référence par gerbe : celle du numéro de son dossier de premier niveau. Tous
+      // les noms d'une gerbe grossissent ensemble, la hiérarchie des tailles reste donc intacte.
+      const nodes = state.graph.nodes;
+      const groupDepth = new Map();
+      for (let k = 0; k < nodes.length; k++) {
+        const n = nodes[k];
+        if (n.kind !== "folder" || n.parent !== 0) continue;
+        const ca = transform(m, P[k * 3], P[k * 3 + 1], P[k * 3 + 2] * (1 - state.flat));
+        if (ca[3] > 0.05) groupDepth.set(n.group, ca[3]);
+      }
       for (let i = 0; i < labelEls.length; i++) {
         const el = labelEls[i];
         if (!labelVisible(i)) {
@@ -1739,8 +1757,9 @@ void main() {
           px = Math.min(NUM_MAX_PX, Math.max(NUM_MIN_PX, (NUM_BASE_PX * NUM_REF_DEPTH) / c[3]));
         } else {
           const n = state.graph.nodes[i];
-          const base = i === state.selected ? LABEL_SELECTED_PX : n.kind === "folder" ? LABEL_FOLDER_PX : LABEL_BASE_PX;
-          px = Math.min(base * (NUM_MAX_PX / NUM_BASE_PX), Math.max(LABEL_MIN_PX, (base * NUM_REF_DEPTH) / c[3]));
+          const base = LABEL_LEVEL_PX[Math.min(LABEL_LEVEL_PX.length, labelLevel(n)) - 1];
+          const depth = groupDepth.get(n.group) || c[3];
+          px = Math.min(base * (NUM_MAX_PX / NUM_BASE_PX), Math.max(LABEL_MIN_PX, (base * NUM_REF_DEPTH) / depth));
         }
         const size = `${px.toFixed(1)}px`;
         if (el.style.fontSize !== size) el.style.fontSize = size;
@@ -1800,12 +1819,12 @@ void main() {
 .ng-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: grab; }
 .ng-labels { position: absolute; inset: 0; pointer-events: none; }
 .ng-label { position: absolute; left: 0; top: 0; pointer-events: auto; cursor: pointer; white-space: nowrap; font-size: 11px; line-height: 1.2; color: var(--text-muted, #a3a3a3); margin: 0.8em 0 0 0.8em; text-shadow: 0 0 4px var(--background-primary, #1e1e1e), 0 0 2px var(--background-primary, #1e1e1e); }
-.ng-label.ng-k-root, .ng-label.ng-k-folder { font-weight: 600; color: var(--text-normal, #dadada); }
+.ng-label.ng-k-root, .ng-label.ng-k-folder { font-weight: 400; color: var(--text-muted, #a3a3a3); }
 .ng-label.ng-num { display: flex; flex-direction: column; align-items: flex-start; gap: 0.2em; font-size: 32px; margin: 0; translate: -50% -50%; line-height: 1; text-shadow: 0 0 14px rgba(0, 0, 0, 0.55); }
 .ng-num-digits { font-family: -apple-system, "Helvetica Neue", var(--font-interface, sans-serif); font-size: 1em; font-weight: 400; letter-spacing: -0.02em; color: #ffffff; }
-.ng-num-title { font-family: var(--font-interface, -apple-system, "Inter", system-ui, sans-serif); font-size: 0.3em; font-weight: 400; letter-spacing: 0; color: var(--text-muted, #a3a3a3); }
+.ng-num-title { font-family: var(--font-interface, -apple-system, "Inter", system-ui, sans-serif); font-size: 0.36em; font-weight: 400; letter-spacing: 0; color: var(--text-muted, #a3a3a3); }
 .ng-label.ng-num.ng-selected { font-weight: 400; color: #ffffff; }
-.ng-label.ng-selected { color: var(--text-normal, #dadada); font-weight: 600; }
+.ng-label.ng-selected { color: var(--text-normal, #dadada); }
 .ng-hud { position: absolute; inset: 0; pointer-events: none; }
 .ng-hud > * { pointer-events: auto; }
 .ng-head { position: absolute; left: 20px; top: 16px; }
