@@ -2084,7 +2084,8 @@ void main() {
 .ng-reveal-point.ng-dragging .ng-reveal-dot { r: 7px; }
 /* Focus clavier seulement : anneau blanc discret autour du point (aucun contour au clic ou au toucher). */
 .ng-reveal-point:focus-visible .ng-reveal-hit { stroke: rgba(255,255,255,0.7); stroke-width: 1.5; r: 10px; }
-.ng-reveal-help { font-size: 11px; line-height: 1.3; color: var(--text-muted, #a3a3a3); margin: 0 0 2px; }
+/* Explication réservée aux lecteurs d'écran (description du graphique), invisible à l'écran. */
+.ng-reveal-help { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 .ng-panel.ng-tighter .ng-reveal-help { display: none; }
 .ng-panel.ng-tightest .ng-reveal-chart { height: 116px; }
 /* Dernier niveau : les titres de section ne sont plus affichés (toujours lus par les lecteurs d'écran). */
