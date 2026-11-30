@@ -69,11 +69,16 @@
 .ng-row-reveal { grid-template-rows: auto auto; row-gap: 2px; padding-top: 4px; }
 .ng-row-reveal .ng-row-name { grid-column: 1 / -1; cursor: default; }
 .ng-reveal { grid-column: 1 / -1; }
-.ng-reveal-chart { display: block; width: 100%; height: 104px; overflow: visible; touch-action: none; }
+.ng-reveal-chart { display: block; width: 100%; height: 128px; overflow: visible; touch-action: none; }
+.ng-reveal-key { display: flex; gap: 14px; font-size: 11px; color: var(--text-muted, #a3a3a3); margin: 0 0 -6px 40px; }
+.ng-reveal-key span::before { content: ""; display: inline-block; vertical-align: middle; width: 16px; margin-right: 5px; border-top: 2px solid var(--interactive-accent, #8a5cf5); }
+.ng-reveal-key .ng-reveal-key-files::before { border-top: 2px dashed #63f1ff; }
 .ng-reveal-grid { stroke: #3a3a3a; stroke-width: 1; }
 .ng-reveal-ref { stroke: #7a7a7a; stroke-width: 1; stroke-dasharray: 3 3; }
 .ng-reveal-axis { font-size: 9.5px; fill: var(--text-muted, #a3a3a3); font-variant-numeric: tabular-nums; }
 .ng-reveal-line { stroke: var(--interactive-accent, #8a5cf5); stroke-width: 2; stroke-linejoin: round; }
+.ng-reveal-line.ng-reveal-files { stroke: #63f1ff; stroke-dasharray: 4 3; }
+.ng-reveal-files .ng-reveal-dot { stroke: #63f1ff; }
 .ng-reveal-hit { fill: transparent; }
 .ng-reveal-dot { fill: #ffffff; stroke: var(--interactive-accent, #8a5cf5); stroke-width: 2; }
 .ng-reveal-value { font-size: 10px; font-weight: 600; fill: var(--text-normal, #dadada); font-variant-numeric: tabular-nums; pointer-events: none; }
@@ -82,6 +87,7 @@
 .ng-reveal-point:focus-visible .ng-reveal-hit { stroke: var(--interactive-accent, #8a5cf5); stroke-width: 2; }
 .ng-reveal-help { font-size: 11px; line-height: 1.3; color: var(--text-muted, #a3a3a3); margin: 0 0 2px; }
 .ng-panel.ng-tighter .ng-reveal-help { display: none; }
+.ng-panel.ng-tightest .ng-reveal-chart { height: 112px; }
 /* Dernier niveau : les titres de section ne sont plus affichés (toujours lus par les lecteurs d'écran). */
 .ng-root .ng-panel.ng-tightest .ng-panel-section { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 .ng-panel.ng-tightest .ng-panel-group + .ng-panel-group { border-top: 1px solid #3a3a3a; margin-top: 3px; padding-top: 3px; }
