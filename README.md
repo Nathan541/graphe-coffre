@@ -23,7 +23,7 @@ Module Obsidian qui affiche le coffre en graphe 3D : filaments courbes aux coule
 - Échap, avec le clavier dans le graphe ou dans l'explorateur de fichiers : ferme les réglages s'ils sont ouverts, sinon revient à la vue par défaut (focus et sélection levés, caméra recentrée, zoom et inclinaison d'origine).
 - Toucher ou cliquer un nœud : ses voisins ressortent et une fiche apparaît. « Ouvrir », ou un second toucher, ouvre la note dans un nouvel onglet.
 - « Passer en 2D / 3D », « Figer / Animer » et « Réglages » en haut de la vue sur ordinateur, et dans le menu « ••• » de l'onglet (seul accès sur mobile, où les boutons sont masqués et la légende remontée au-dessus de la barre de navigation).
-- Réglages (enregistrés dans `data.json` du module) : fond (Gris Claude, Crépuscule, Nuit, Noir pur, thème Obsidian) et assombrissement, courbure, ondulation et opacité des liens, taille des nœuds, noms affichés, espacement, poussière, sphère et sa distance, rotation automatique, légende.
+- Réglages (enregistrés dans `data.json` du module) : fond (Gris Claude, Crépuscule, Nuit, Noir pur, thème Obsidian) et assombrissement, courbure, ondulation et opacité des liens, taille des nœuds, noms affichés, espacement, attraction (force des liens entre notes et cohésion des gerbes ; 50 % = forme d'origine), poussière, sphère et sa distance, rotation automatique, légende.
 - Le graphe se met à jour tout seul après une création, une suppression, un renommage ou un changement de liens.
 
 ## Structure

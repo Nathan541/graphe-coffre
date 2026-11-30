@@ -384,3 +384,27 @@ test("mobile : en-tête teinté seulement quand le graphe est la vue active", ()
   plugin.syncChrome();
   assert.ok(!classes.has("graphe-coffre-chrome"), "ordinateur : rien ne change");
 });
+
+test("disposition : l'attraction rapproche les notes liées", () => {
+  const NG = I.NeuronGraph;
+  const files = [];
+  for (let i = 0; i < 6; i++) files.push({ path: `A/a${i}.md`, links: [`B/b${i}.md`] });
+  for (let i = 0; i < 6; i++) files.push({ path: `B/b${i}.md`, links: [] });
+  const g = NG.buildGraphFromFiles(files, { rootLabel: "c" });
+  const mean = (layout) => {
+    let sum = 0;
+    let n = 0;
+    for (const e of g.edges) {
+      if (e.kind !== "link") continue;
+      const P = layout.positions;
+      sum += Math.hypot(P[e.source * 3] - P[e.target * 3], P[e.source * 3 + 1] - P[e.target * 3 + 1], P[e.source * 3 + 2] - P[e.target * 3 + 2]);
+      n++;
+    }
+    return sum / n;
+  };
+  const weak = mean(NG.layoutGraph(g, 2, 1, 0));
+  const strong = mean(NG.layoutGraph(g, 2, 1, 1));
+  assert.ok(strong < weak, `${strong} < ${weak}`);
+  assert.deepEqual([...NG.layoutGraph(g, 2, 1).positions], [...NG.layoutGraph(g, 2, 1, 0.5).positions], "0,5 = forme d'origine");
+  assert.equal(NG.sanitizeSettings({ attraction: 3 }).attraction, 1);
+});

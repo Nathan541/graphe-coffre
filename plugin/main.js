@@ -99,6 +99,7 @@ const NeuronGraph = (function () {
     linkOpacity: 0.1,
     nodeSize: 0.4,
     spacing: 0.9,
+    attraction: 0.5,
     rotation: 0.1,
     dust: 1,
     sphere: true,
@@ -136,7 +137,10 @@ const NeuronGraph = (function () {
     },
     {
       section: "Disposition",
-      items: [{ key: "spacing", label: "Espacement", type: "slider", min: 0.5, max: 2, step: 0.1 }]
+      items: [
+        { key: "spacing", label: "Espacement", type: "slider", min: 0.5, max: 2, step: 0.1 },
+        { key: "attraction", label: "Attraction", type: "slider", min: 0, max: 1, step: 0.05 }
+      ]
     },
     {
       section: "Univers",
@@ -360,8 +364,14 @@ const NeuronGraph = (function () {
     return [Math.cos(t) * r, Math.sin(t) * r, z];
   }
 
-  function layoutGraph(graph, seed, spacing) {
+  // attraction (0 à 1, 0,5 = forme d'origine) : force des liens [[ ]] entre notes et rappel des
+  // nœuds vers leur gerbe ; plus elle est forte, plus les notes liées se rapprochent.
+  function layoutGraph(graph, seed, spacing, attraction) {
     const sp = spacing || 1;
+    const at = typeof attraction === "number" && Number.isFinite(attraction) ? Math.min(1, Math.max(0, attraction)) : 0.5;
+    const linkK = 0.006 * Math.pow(8, (at - 0.5) * 2);
+    const linkRest = 1.0 * sp * (1.3 - 0.6 * at);
+    const treeK = 0.16 * (0.75 + 0.5 * at);
     const rnd = mulberry32(seed || 1);
     const N = graph.nodes.length;
     const pos = new Float32Array(N * 3);
@@ -424,8 +434,8 @@ const NeuronGraph = (function () {
         const dy = pos[b * 3 + 1] - pos[a * 3 + 1];
         const dz = pos[b * 3 + 2] - pos[a * 3 + 2];
         const d = Math.sqrt(dx * dx + dy * dy + dz * dz) || 0.001;
-        const rest = e.kind === "tree" ? (depth[b] === 1 ? 1.5 : 0.4 * sp) : 1.0 * sp;
-        const k = e.kind === "tree" ? 0.16 : 0.006;
+        const rest = e.kind === "tree" ? (depth[b] === 1 ? 1.5 : 0.4 * sp) : linkRest;
+        const k = e.kind === "tree" ? treeK : linkK;
         const f = ((d - rest) / d) * k;
         disp[a * 3] += dx * f;
         disp[a * 3 + 1] += dy * f;
@@ -766,7 +776,7 @@ void main() {
         state.neighbors[e.source].add(e.target);
         state.neighbors[e.target].add(e.source);
       }
-      state.layout = layoutGraph(nextGraph, opts.seed, state.settings.spacing);
+      state.layout = layoutGraph(nextGraph, opts.seed, state.settings.spacing, state.settings.attraction);
       computeAnchors();
       state.selected = -1;
       state.focusGroup = -1;
@@ -893,7 +903,7 @@ void main() {
       const next = sanitizeSettings(Object.assign({}, prev, partial));
       state.settings = next;
       const changed = (k) => prev[k] !== next[k];
-      if (changed("spacing")) state.needsLayout = true;
+      if (changed("spacing") || changed("attraction")) state.needsLayout = true;
       if (["background", "darken", "curvature", "linkOpacity", "nodeSize", "dust", "sphere", "sphereGap"].some(changed)) state.needsGeometry = true;
       if (changed("legend")) paintLegend();
       if (!silent && opts.onSettingsChange) opts.onSettingsChange(Object.assign({}, next));
@@ -1794,7 +1804,7 @@ void main() {
       resize();
       if (state.needsLayout) {
         state.needsLayout = false;
-        state.layout = layoutGraph(state.graph, opts.seed, state.settings.spacing);
+        state.layout = layoutGraph(state.graph, opts.seed, state.settings.spacing, state.settings.attraction);
         computeAnchors();
         state.needsGeometry = true;
         if (state.selected >= 0) {
