@@ -385,31 +385,29 @@ test("mobile : en-tête teinté seulement quand le graphe est la vue active", ()
   assert.ok(!classes.has("graphe-coffre-chrome"), "ordinateur : rien ne change");
 });
 
-test("disposition : la répulsion hiérarchique écarte un sous-dossier de son parent", () => {
+test("disposition : la répulsion hiérarchique écarte les enfants de leur parent", () => {
   const NG = I.NeuronGraph;
-  const files = [];
+  const files = [{ path: "0 Vide/.keep", kind: "folder", links: [] }, { path: "3 Vide", kind: "folder", links: [] }];
   for (let i = 0; i < 20; i++) files.push({ path: `2 Domaines/Méthode/m${i}.md`, links: [] });
   for (let i = 0; i < 20; i++) files.push({ path: `2 Domaines/Méthode/Tri de carte/t${i}.md`, links: [] });
   const g = NG.buildGraphFromFiles(files, { rootLabel: "c" });
-  const a = g.nodes.findIndex((n) => n.path === "2 Domaines/Méthode");
-  const b = g.nodes.findIndex((n) => n.path === "2 Domaines/Méthode/Tri de carte");
-  // Écart du sous-dossier rapporté à la distance moyenne entre « Méthode » et ses propres fichiers.
-  const gap = (layout) => {
-    const P = layout.positions;
+  const idx = (p) => g.nodes.findIndex((n) => n.path === p);
+  const top = idx("2 Domaines");
+  const a = idx("2 Domaines/Méthode");
+  const b = idx("2 Domaines/Méthode/Tri de carte");
+  const f = idx("2 Domaines/Méthode/m0.md");
+  const dist = (h) => {
+    const P = NG.layoutGraph(g, 2, 1, h).positions;
     const d = (i, j) => Math.hypot(P[i * 3] - P[j * 3], P[i * 3 + 1] - P[j * 3 + 1], P[i * 3 + 2] - P[j * 3 + 2]);
-    let sum = 0;
-    let n = 0;
-    g.nodes.forEach((x, i) => {
-      if (x.path && /^2 Domaines\/Méthode\/m\d+\.md$/.test(x.path)) {
-        sum += d(a, i);
-        n++;
-      }
-    });
-    return d(a, b) / (sum / n);
+    return { hub: d(0, top), folder: d(a, b), file: d(a, f), parent: d(top, a) };
   };
-  const low = gap(NG.layoutGraph(g, 2, 1, 0));
-  const high = gap(NG.layoutGraph(g, 2, 1, 1));
-  assert.ok(high > low * 1.5, `${high} > ${low}`);
-  assert.deepEqual([...NG.layoutGraph(g, 2, 1).positions], [...NG.layoutGraph(g, 2, 1, 0.5).positions], "0,5 = forme d'origine");
+  const d0 = dist(0);
+  const d1 = dist(1);
+  // Le premier niveau ne bouge pas ; sous-dossier × 3, fichier × 2, plus loin de leur parent.
+  assert.ok(Math.abs(d1.hub - d0.hub) < 1e-4);
+  assert.ok(Math.abs(d1.folder / d0.folder - 3) < 1e-3, `${d1.folder / d0.folder}`);
+  assert.ok(Math.abs(d1.file / d0.file - 2) < 1e-3, `${d1.file / d0.file}`);
+  assert.ok(dist(0.5).folder > d0.folder && dist(0.5).folder < d1.folder);
   assert.equal(NG.sanitizeSettings({ hierarchy: 3 }).hierarchy, 1);
+  assert.equal(NG.DEFAULT_SETTINGS.hierarchy, 0.3);
 });

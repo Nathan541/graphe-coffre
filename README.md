@@ -4,6 +4,7 @@ Module Obsidian qui affiche le coffre en graphe 3D : filaments courbes aux coule
 
 ## Lecture du graphe
 
+- Les dossiers de premier niveau, même vides, sont répartis autour du centre sans se chevaucher.
 - Chaque dossier de premier niveau a sa couleur et forme une gerbe, signalée par un grand numéro (« 01 ») et son titre en dessous. Le bloc grandit et rétrécit avec le zoom.
 - Palette unique pour le graphe, la légende et sa jauge : `#d7370f`, `#fff15a`, `#ef74db`, `#162afb`, `#63f1ff`, `#50f471` (d'après la série « Neurones » de Colorpong). La jauge est proportionnelle au nombre de fichiers de chaque dossier.
 - Une sphère de poussière très fine entoure le graphe. L'intérieur reste dégagé, le reste de la poussière flotte à l'extérieur.
@@ -23,7 +24,7 @@ Module Obsidian qui affiche le coffre en graphe 3D : filaments courbes aux coule
 - Échap, avec le clavier dans le graphe ou dans l'explorateur de fichiers : ferme les réglages s'ils sont ouverts, sinon revient à la vue par défaut (focus et sélection levés, caméra recentrée, zoom et inclinaison d'origine).
 - Toucher ou cliquer un nœud : ses voisins ressortent et une fiche apparaît. « Ouvrir », ou un second toucher, ouvre la note dans un nouvel onglet.
 - « Passer en 2D / 3D », « Figer / Animer » et « Réglages » en haut de la vue sur ordinateur, et dans le menu « ••• » de l'onglet (seul accès sur mobile, où les boutons sont masqués et la légende remontée au-dessus de la barre de navigation).
-- Réglages (enregistrés dans `data.json` du module) : fond (Gris Claude, Crépuscule, Nuit, Noir pur, thème Obsidian) et assombrissement, courbure, ondulation et opacité des liens, taille des nœuds, noms affichés, espacement, répulsion hiérarchique (écarte chaque sous-dossier de son dossier parent, ses fichiers restant groupés autour de lui ; 50 % = forme d'origine), poussière, sphère et sa distance, rotation automatique, légende.
+- Réglages (enregistrés dans `data.json` du module) : fond (Gris Claude, Crépuscule, Nuit, Noir pur, thème Obsidian) et assombrissement, courbure, ondulation et opacité des liens, taille des nœuds, noms affichés, espacement, répulsion hiérarchique (0 % = forme compacte ; à 100 % un sous-dossier est 3 fois plus loin de son parent et un fichier 2 fois plus loin de son dossier, le graphe s'agrandissant au lieu de se tasser ; 30 % par défaut), poussière, sphère et sa distance, rotation automatique, légende.
 - Le graphe se met à jour tout seul après une création, une suppression, un renommage ou un changement de liens.
 
 ## Structure

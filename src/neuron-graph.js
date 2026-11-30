@@ -95,9 +95,9 @@
     linkOpacity: 0.1,
     nodeSize: 0.4,
     spacing: 0.9,
-    // Répulsion hiérarchique (0 à 1, 0,5 = forme d'origine) : écarte chaque dossier de ses
-    // enfants (sous-dossiers et fichiers), un sous-dossier un peu plus qu'un fichier.
-    hierarchy: 0.5,
+    // Répulsion hiérarchique (0 à 1, 0 = forme compacte) : écarte chaque élément de son dossier
+    // parent (sous-dossiers 3 fois plus loin à 100 %, fichiers 2 fois).
+    hierarchy: 0.3,
     rotation: 0.1,
     dust: 1,
     sphere: true,
@@ -362,16 +362,17 @@
     return [Math.cos(t) * r, Math.sin(t) * r, z];
   }
 
-  // hierarchy (0 à 1, 0,5 = forme d'origine) : distance entre un dossier et ses enfants, sous le
-  // premier niveau. Plus elle est forte, plus un sous-dossier (« Tri de carte ») s'écarte de son
-  // dossier parent (« Méthode ») avec ses propres fichiers.
+  // hierarchy (0 à 1) : écart entre chaque élément et son dossier parent, sous le premier niveau.
+  // 0 = forme compacte ; à 1, un sous-dossier est 3 fois plus loin de son parent et un fichier
+  // 2 fois plus loin de son dossier. Appliqué après la relaxation, de haut en bas, sans changer
+  // la mise à l'échelle : le graphe s'agrandit au lieu de se tasser.
   function layoutGraph(graph, seed, spacing, hierarchy) {
     const sp = spacing || 1;
-    const hr = typeof hierarchy === "number" && Number.isFinite(hierarchy) ? Math.min(1, Math.max(0, hierarchy)) : 0.5;
-    // Seuls les sous-dossiers s'écartent : leurs fichiers restent groupés autour d'eux, ce qui
-    // sépare nettement les gerbes d'un dossier et de ses sous-dossiers.
+    const hr = typeof hierarchy === "number" && Number.isFinite(hierarchy) ? Math.min(1, Math.max(0, hierarchy)) : DEFAULT_SETTINGS.hierarchy;
+    const folderSpread = 1 + 2 * hr;
+    const fileSpread = 1 + hr;
     const childScale = 1;
-    const folderScale = Math.pow(8, (hr - 0.5) * 2);
+    const folderScale = 1;
     const linkK = 0.006;
     const linkRest = 1.0 * sp;
     const treeK = 0.16;
@@ -463,11 +464,90 @@
         pos[i * 3 + 2] += dz;
       }
     }
-    // Mise à l'échelle : 95 % des nœuds dans une sphère de rayon 1.
+    // Dossiers de premier niveau : ceux restés près du centre (dossiers vides ou presque) sont
+    // repoussés, avec tout leur contenu, jusqu'au rayon commun, pour que les numéros ne se
+    // chevauchent pas au milieu.
+    const top = kids[0];
+    let hub = 0;
+    for (const c of top) hub = Math.max(hub, Math.hypot(pos[c * 3], pos[c * 3 + 1], pos[c * 3 + 2]));
+    hub *= 0.85;
+    {
+      // Rayon commun au moins égal à 60 % de l'étendue du graphe : les petits dossiers ne restent pas au centre.
+      const r = [];
+      for (let i = 0; i < N; i++) r.push(Math.hypot(pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]));
+      r.sort((x, y) => x - y);
+      hub = Math.max(hub, 0.6 * (r[Math.floor(r.length * 0.95)] || 0));
+    }
+    const subtree = (c) => {
+      const out = [];
+      const st = [c];
+      while (st.length) {
+        const x = st.pop();
+        out.push(x);
+        for (const y of kids[x]) st.push(y);
+      }
+      return out;
+    };
+    // Directions des éléments de premier niveau, écartées les unes des autres sur la sphère : les
+    // gros dossiers (plus de 15 % des nœuds) restent en place, les petits s'écartent d'eux et entre eux.
+    const sizes = top.map((c) => subtree(c));
+    const heavy = sizes.map((list) => list.length > N * 0.15);
+    const dirsTop = top.map((c, k) => {
+      const d = Math.hypot(pos[c * 3], pos[c * 3 + 1], pos[c * 3 + 2]);
+      return d > 1e-4 ? [pos[c * 3] / d, pos[c * 3 + 1] / d, pos[c * 3 + 2] / d] : groupDirs[graph.nodes[c].group] || randomUnit(rnd);
+    });
+    const minChord = Math.min(0.9, 2.2 / Math.sqrt(Math.max(1, top.length)));
+    for (let it = 0; it < 80; it++) {
+      for (let a = 0; a < top.length; a++) {
+        if (heavy[a]) continue;
+        const v = dirsTop[a];
+        const push = [0, 0, 0];
+        for (let b = 0; b < top.length; b++) {
+          if (a === b) continue;
+          const w = dirsTop[b];
+          const dx = v[0] - w[0];
+          const dy = v[1] - w[1];
+          const dz = v[2] - w[2];
+          const dist = Math.hypot(dx, dy, dz) || 1e-3;
+          if (dist >= minChord) continue;
+          const f = ((minChord - dist) / dist) * 0.25;
+          push[0] += dx * f;
+          push[1] += dy * f;
+          push[2] += dz * f;
+        }
+        dirsTop[a] = normalize([v[0] + push[0], v[1] + push[1], v[2] + push[2]]);
+      }
+    }
+    top.forEach((c, k) => {
+      const d = Math.hypot(pos[c * 3], pos[c * 3 + 1], pos[c * 3 + 2]);
+      const r = heavy[k] ? d : Math.max(d, hub);
+      const target = [dirsTop[k][0] * r, dirsTop[k][1] * r, dirsTop[k][2] * r];
+      const delta = [target[0] - pos[c * 3], target[1] - pos[c * 3 + 1], target[2] - pos[c * 3 + 2]];
+      for (const x of sizes[k]) {
+        pos[x * 3] += delta[0];
+        pos[x * 3 + 1] += delta[1];
+        pos[x * 3 + 2] += delta[2];
+      }
+    });
+    // Mise à l'échelle : 95 % des nœuds de la forme compacte dans une sphère de rayon 1.
     const radii = [];
     for (let i = 0; i < N; i++) radii.push(Math.hypot(pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]));
     radii.sort((a, b) => a - b);
     const r95 = radii[Math.floor(radii.length * 0.95)] || 1;
+    // Répulsion hiérarchique : de haut en bas, l'écart de chaque enfant (sous le premier niveau)
+    // à son parent est multiplié ; le sous-arbre suit son parent déplacé.
+    if (hr > 0) {
+      const old = Float32Array.from(pos);
+      const queue2 = top.slice();
+      while (queue2.length) {
+        const p = queue2.shift();
+        for (const c of kids[p]) {
+          const f = graph.nodes[c].kind === "folder" ? folderSpread : fileSpread;
+          for (let k = 0; k < 3; k++) pos[c * 3 + k] = pos[p * 3 + k] + (old[c * 3 + k] - old[p * 3 + k]) * f;
+          queue2.push(c);
+        }
+      }
+    }
     for (let i = 0; i < pos.length; i++) pos[i] /= r95 || 1;
     return { positions: pos, depth, dirs };
   }
