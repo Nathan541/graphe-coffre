@@ -385,26 +385,31 @@ test("mobile : en-tête teinté seulement quand le graphe est la vue active", ()
   assert.ok(!classes.has("graphe-coffre-chrome"), "ordinateur : rien ne change");
 });
 
-test("disposition : l'attraction rapproche les notes liées", () => {
+test("disposition : la répulsion hiérarchique écarte un sous-dossier de son parent", () => {
   const NG = I.NeuronGraph;
   const files = [];
-  for (let i = 0; i < 6; i++) files.push({ path: `A/a${i}.md`, links: [`B/b${i}.md`] });
-  for (let i = 0; i < 6; i++) files.push({ path: `B/b${i}.md`, links: [] });
+  for (let i = 0; i < 20; i++) files.push({ path: `2 Domaines/Méthode/m${i}.md`, links: [] });
+  for (let i = 0; i < 20; i++) files.push({ path: `2 Domaines/Méthode/Tri de carte/t${i}.md`, links: [] });
   const g = NG.buildGraphFromFiles(files, { rootLabel: "c" });
-  const mean = (layout) => {
+  const a = g.nodes.findIndex((n) => n.path === "2 Domaines/Méthode");
+  const b = g.nodes.findIndex((n) => n.path === "2 Domaines/Méthode/Tri de carte");
+  // Écart du sous-dossier rapporté à la distance moyenne entre « Méthode » et ses propres fichiers.
+  const gap = (layout) => {
+    const P = layout.positions;
+    const d = (i, j) => Math.hypot(P[i * 3] - P[j * 3], P[i * 3 + 1] - P[j * 3 + 1], P[i * 3 + 2] - P[j * 3 + 2]);
     let sum = 0;
     let n = 0;
-    for (const e of g.edges) {
-      if (e.kind !== "link") continue;
-      const P = layout.positions;
-      sum += Math.hypot(P[e.source * 3] - P[e.target * 3], P[e.source * 3 + 1] - P[e.target * 3 + 1], P[e.source * 3 + 2] - P[e.target * 3 + 2]);
-      n++;
-    }
-    return sum / n;
+    g.nodes.forEach((x, i) => {
+      if (x.path && /^2 Domaines\/Méthode\/m\d+\.md$/.test(x.path)) {
+        sum += d(a, i);
+        n++;
+      }
+    });
+    return d(a, b) / (sum / n);
   };
-  const weak = mean(NG.layoutGraph(g, 2, 1, 0));
-  const strong = mean(NG.layoutGraph(g, 2, 1, 1));
-  assert.ok(strong < weak, `${strong} < ${weak}`);
+  const low = gap(NG.layoutGraph(g, 2, 1, 0));
+  const high = gap(NG.layoutGraph(g, 2, 1, 1));
+  assert.ok(high > low * 1.5, `${high} > ${low}`);
   assert.deepEqual([...NG.layoutGraph(g, 2, 1).positions], [...NG.layoutGraph(g, 2, 1, 0.5).positions], "0,5 = forme d'origine");
-  assert.equal(NG.sanitizeSettings({ attraction: 3 }).attraction, 1);
+  assert.equal(NG.sanitizeSettings({ hierarchy: 3 }).hierarchy, 1);
 });

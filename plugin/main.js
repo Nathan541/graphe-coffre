@@ -99,7 +99,9 @@ const NeuronGraph = (function () {
     linkOpacity: 0.1,
     nodeSize: 0.4,
     spacing: 0.9,
-    attraction: 0.5,
+    // Répulsion hiérarchique (0 à 1, 0,5 = forme d'origine) : écarte chaque dossier de ses
+    // enfants (sous-dossiers et fichiers), un sous-dossier un peu plus qu'un fichier.
+    hierarchy: 0.5,
     rotation: 0.1,
     dust: 1,
     sphere: true,
@@ -139,7 +141,7 @@ const NeuronGraph = (function () {
       section: "Disposition",
       items: [
         { key: "spacing", label: "Espacement", type: "slider", min: 0.5, max: 2, step: 0.1 },
-        { key: "attraction", label: "Attraction", type: "slider", min: 0, max: 1, step: 0.05 }
+        { key: "hierarchy", label: "Répulsion hiérarchique", type: "slider", min: 0, max: 1, step: 0.05 }
       ]
     },
     {
@@ -364,14 +366,19 @@ const NeuronGraph = (function () {
     return [Math.cos(t) * r, Math.sin(t) * r, z];
   }
 
-  // attraction (0 à 1, 0,5 = forme d'origine) : force des liens [[ ]] entre notes et rappel des
-  // nœuds vers leur gerbe ; plus elle est forte, plus les notes liées se rapprochent.
-  function layoutGraph(graph, seed, spacing, attraction) {
+  // hierarchy (0 à 1, 0,5 = forme d'origine) : distance entre un dossier et ses enfants, sous le
+  // premier niveau. Plus elle est forte, plus un sous-dossier (« Tri de carte ») s'écarte de son
+  // dossier parent (« Méthode ») avec ses propres fichiers.
+  function layoutGraph(graph, seed, spacing, hierarchy) {
     const sp = spacing || 1;
-    const at = typeof attraction === "number" && Number.isFinite(attraction) ? Math.min(1, Math.max(0, attraction)) : 0.5;
-    const linkK = 0.006 * Math.pow(8, (at - 0.5) * 2);
-    const linkRest = 1.0 * sp * (1.3 - 0.6 * at);
-    const treeK = 0.16 * (0.75 + 0.5 * at);
+    const hr = typeof hierarchy === "number" && Number.isFinite(hierarchy) ? Math.min(1, Math.max(0, hierarchy)) : 0.5;
+    // Seuls les sous-dossiers s'écartent : leurs fichiers restent groupés autour d'eux, ce qui
+    // sépare nettement les gerbes d'un dossier et de ses sous-dossiers.
+    const childScale = 1;
+    const folderScale = Math.pow(8, (hr - 0.5) * 2);
+    const linkK = 0.006;
+    const linkRest = 1.0 * sp;
+    const treeK = 0.16;
     const rnd = mulberry32(seed || 1);
     const N = graph.nodes.length;
     const pos = new Float32Array(N * 3);
@@ -395,7 +402,7 @@ const NeuronGraph = (function () {
           dir = normalize([dirs[p][0] + r[0] * spread, dirs[p][1] + r[1] * spread, dirs[p][2] + r[2] * spread]);
         }
         dirs[c] = dir;
-        const len = (depth[c] === 1 ? 1.5 : (node.kind === "folder" ? 0.6 : 0.32 + rnd() * 0.3) * sp) * (0.85 + rnd() * 0.3);
+        const len = (depth[c] === 1 ? 1.5 : (node.kind === "folder" ? 0.6 * folderScale : (0.32 + rnd() * 0.3) * childScale) * sp) * (0.85 + rnd() * 0.3);
         pos[c * 3] = pos[p * 3] + dir[0] * len;
         pos[c * 3 + 1] = pos[p * 3 + 1] + dir[1] * len;
         pos[c * 3 + 2] = pos[p * 3 + 2] + dir[2] * len;
@@ -434,7 +441,7 @@ const NeuronGraph = (function () {
         const dy = pos[b * 3 + 1] - pos[a * 3 + 1];
         const dz = pos[b * 3 + 2] - pos[a * 3 + 2];
         const d = Math.sqrt(dx * dx + dy * dy + dz * dz) || 0.001;
-        const rest = e.kind === "tree" ? (depth[b] === 1 ? 1.5 : 0.4 * sp) : linkRest;
+        const rest = e.kind === "tree" ? (depth[b] === 1 ? 1.5 : 0.4 * sp * (graph.nodes[b].kind === "folder" ? folderScale : childScale)) : linkRest;
         const k = e.kind === "tree" ? treeK : linkK;
         const f = ((d - rest) / d) * k;
         disp[a * 3] += dx * f;
@@ -776,7 +783,7 @@ void main() {
         state.neighbors[e.source].add(e.target);
         state.neighbors[e.target].add(e.source);
       }
-      state.layout = layoutGraph(nextGraph, opts.seed, state.settings.spacing, state.settings.attraction);
+      state.layout = layoutGraph(nextGraph, opts.seed, state.settings.spacing, state.settings.hierarchy);
       computeAnchors();
       state.selected = -1;
       state.focusGroup = -1;
@@ -903,7 +910,7 @@ void main() {
       const next = sanitizeSettings(Object.assign({}, prev, partial));
       state.settings = next;
       const changed = (k) => prev[k] !== next[k];
-      if (changed("spacing") || changed("attraction")) state.needsLayout = true;
+      if (changed("spacing") || changed("hierarchy")) state.needsLayout = true;
       if (["background", "darken", "curvature", "linkOpacity", "nodeSize", "dust", "sphere", "sphereGap"].some(changed)) state.needsGeometry = true;
       if (changed("legend")) paintLegend();
       if (!silent && opts.onSettingsChange) opts.onSettingsChange(Object.assign({}, next));
@@ -1804,7 +1811,7 @@ void main() {
       resize();
       if (state.needsLayout) {
         state.needsLayout = false;
-        state.layout = layoutGraph(state.graph, opts.seed, state.settings.spacing, state.settings.attraction);
+        state.layout = layoutGraph(state.graph, opts.seed, state.settings.spacing, state.settings.hierarchy);
         computeAnchors();
         state.needsGeometry = true;
         if (state.selected >= 0) {
