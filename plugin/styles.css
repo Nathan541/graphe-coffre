@@ -69,20 +69,21 @@
 .ng-row-reveal { grid-template-rows: auto auto; row-gap: 2px; padding-top: 4px; }
 .ng-row-reveal .ng-row-name { grid-column: 1 / -1; cursor: default; }
 .ng-reveal { grid-column: 1 / -1; }
-.ng-reveal-chart { display: block; width: 100%; height: 112px; overflow: visible; touch-action: none; }
+.ng-reveal-chart { display: block; width: 100%; height: 132px; overflow: visible; touch-action: none; }
 .ng-reveal-grid { stroke: #3a3a3a; stroke-width: 1; }
 .ng-reveal-ref { stroke: #7a7a7a; stroke-width: 1; stroke-dasharray: 3 3; }
 .ng-reveal-axis { font-size: 9.5px; fill: var(--text-muted, #a3a3a3); font-variant-numeric: tabular-nums; }
 .ng-reveal-line { stroke: var(--interactive-accent, #8a5cf5); stroke-width: 2; stroke-linejoin: round; }
 .ng-reveal-hit { fill: transparent; }
-.ng-reveal-dot { fill: #ffffff; stroke: var(--interactive-accent, #8a5cf5); stroke-width: 2; }
+.ng-reveal-dot { fill: #ffffff; stroke: none; filter: drop-shadow(0 1px 2px rgba(0,0,0,0.5)); }
 .ng-reveal-value { font-size: 10px; font-weight: 600; fill: var(--text-normal, #dadada); font-variant-numeric: tabular-nums; pointer-events: none; }
 .ng-reveal-point { cursor: ns-resize; outline: none; }
-.ng-reveal-point:focus-visible .ng-reveal-dot, .ng-reveal-point.ng-dragging .ng-reveal-dot { stroke-width: 3; r: 7.5px; }
-.ng-reveal-point:focus-visible .ng-reveal-hit { stroke: var(--interactive-accent, #8a5cf5); stroke-width: 2; }
+.ng-reveal-point.ng-dragging .ng-reveal-dot { r: 7px; }
+/* Focus clavier seulement : anneau blanc discret autour du point (aucun contour au clic ou au toucher). */
+.ng-reveal-point:focus-visible .ng-reveal-hit { stroke: rgba(255,255,255,0.7); stroke-width: 1.5; r: 10px; }
 .ng-reveal-help { font-size: 11px; line-height: 1.3; color: var(--text-muted, #a3a3a3); margin: 0 0 2px; }
 .ng-panel.ng-tighter .ng-reveal-help { display: none; }
-.ng-panel.ng-tightest .ng-reveal-chart { height: 100px; }
+.ng-panel.ng-tightest .ng-reveal-chart { height: 116px; }
 /* Dernier niveau : les titres de section ne sont plus affichés (toujours lus par les lecteurs d'écran). */
 .ng-root .ng-panel.ng-tightest .ng-panel-section { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 .ng-panel.ng-tightest .ng-panel-group + .ng-panel-group { border-top: 1px solid #3a3a3a; margin-top: 3px; padding-top: 3px; }
@@ -92,8 +93,8 @@
 .ng-root .ng-panel input[type=range]::-webkit-slider-runnable-track { height: var(--ng-thumb); margin: 0; border: 0; border-radius: 0; box-shadow: none; background: linear-gradient(var(--ng-accent), var(--ng-accent)) left center / var(--ng-fill, 0%) 4px no-repeat, linear-gradient(var(--ng-track), var(--ng-track)) left center / 100% 4px no-repeat; }
 .ng-root .ng-panel input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; border: 0; background: var(--ng-track); }
 .ng-root .ng-panel input[type=range]::-moz-range-progress { height: 4px; border-radius: 2px; background: var(--ng-accent); }
-.ng-root .ng-panel input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; box-sizing: border-box; position: static; top: auto; width: var(--ng-thumb); height: var(--ng-thumb); margin: 0; border-radius: 50%; background: #ffffff; border: 2px solid var(--ng-accent); box-shadow: 0 1px 3px rgba(0,0,0,0.5); cursor: grab; transform: none; }
-.ng-root .ng-panel input[type=range]::-moz-range-thumb { box-sizing: border-box; width: 16px; height: 16px; border-radius: 50%; background: #ffffff; border: 2px solid var(--ng-accent); box-shadow: 0 1px 3px rgba(0,0,0,0.5); cursor: grab; }
+.ng-root .ng-panel input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; box-sizing: border-box; position: static; top: auto; width: var(--ng-thumb); height: var(--ng-thumb); margin: 0; border-radius: 50%; background: #ffffff; border: 0; box-shadow: 0 1px 3px rgba(0,0,0,0.5); cursor: grab; transform: none; }
+.ng-root .ng-panel input[type=range]::-moz-range-thumb { box-sizing: border-box; width: 16px; height: 16px; border-radius: 50%; background: #ffffff; border: 0; box-shadow: 0 1px 3px rgba(0,0,0,0.5); cursor: grab; }
 .ng-root .ng-panel input[type=range]:active::-webkit-slider-thumb { cursor: grabbing; }
 .ng-root .ng-panel select { height: 26px; min-height: 0; width: 100%; font: inherit; font-size: 13px; line-height: 1; color: var(--text-normal, #dadada); background-color: var(--background-modifier-form-field, #2a2a2a); border: 1px solid #7a7a7a; border-radius: 6px; padding: 0 8px; cursor: pointer; box-shadow: none; }
 .ng-root .ng-panel input[type=checkbox] { width: 18px; height: 18px; margin: 0; accent-color: var(--interactive-accent, #8a5cf5); cursor: pointer; }
@@ -101,8 +102,8 @@
 .ng-root .ng-panel-reset:hover { background: var(--interactive-hover, #3f3f3f); }
 .ng-root .ng-panel :focus { outline: none; }
 .ng-root .ng-panel :focus-visible, .ng-root .ng-controls button:focus-visible, .ng-root .ng-dimswitch button:focus-visible, .ng-root .ng-card button:focus-visible, .ng-root .ng-legend-row:focus-visible { outline: 2px solid var(--interactive-accent, #8a5cf5); outline-offset: 2px; box-shadow: 0 0 0 4px rgba(0,0,0,0.6); }
-.ng-root .ng-panel input[type=range]:focus-visible { outline-offset: 0; border-radius: 6px; box-shadow: none; }
-.ng-root .ng-panel input[type=range]:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 3px var(--background-secondary, #242424), 0 0 0 5px var(--interactive-accent, #8a5cf5); }
+.ng-root .ng-panel input[type=range]:focus-visible { outline: none; box-shadow: none; }
+.ng-root .ng-panel input[type=range]:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 2px var(--background-secondary, #242424), 0 0 0 3.5px rgba(255,255,255,0.7); }
 /* Peu de hauteur : lignes resserrées (appliqué quand le panneau déborderait). */
 .ng-panel.ng-tight .ng-row { min-height: 26px; }
 .ng-panel.ng-tight .ng-root .ng-panel-section, .ng-root .ng-panel.ng-tight .ng-panel-section { margin-top: 6px; }

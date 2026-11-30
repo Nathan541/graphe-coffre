@@ -346,7 +346,7 @@ test("réglages : apparition des noms, une valeur par niveau", () => {
   const NG = I.NeuronGraph;
   assert.deepEqual(NG.sanitizeSettings({}).labelReveal, []);
   assert.deepEqual(NG.sanitizeSettings(null).labelReveal, []);
-  assert.deepEqual(NG.sanitizeSettings({ labelReveal: [0.1, 2, 9, 3] }).labelReveal, [0.5, 2, 4, 3]);
+  assert.deepEqual(NG.sanitizeSettings({ labelReveal: [0.1, 2, 9, 3] }).labelReveal, [0.25, 2, 8, 3]);
   // Format de la 0.11.0 : la courbe des dossiers est reprise.
   assert.deepEqual(NG.sanitizeSettings({ labelReveal: { folders: [1, "a", 2], files: [3] } }).labelReveal, [1, null, 2]);
   const r = [1, null, 2];

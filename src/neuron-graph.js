@@ -127,7 +127,7 @@
       items: [
         { key: "nodeSize", label: "Taille", type: "slider", min: 0.4, max: 2.5, step: 0.1 },
         { key: "labels", label: "Noms affichés", type: "select", options: [["dossiers", "Dossiers"], ["toutes", "Toutes les notes"], ["aucune", "Aucun"]] },
-        { key: "labelReveal", label: "Apparition des noms par niveau", type: "reveal", min: 0.5, max: 4, maxLevels: 12 }
+        { key: "labelReveal", label: "Apparition des noms par niveau", type: "reveal", min: 0.25, max: 8, maxLevels: 12 }
       ]
     },
     {
@@ -179,6 +179,9 @@
   const NUM_MIN_PX = 9;
   const NUM_BASE_PX = 32;
   const NUM_REF_DEPTH = 2.35;
+  // Zoom le plus proche permis (distance de caméra) : ×7,8 par rapport à la vue de départ, pour
+  // atteindre le haut du graphique d'apparition des noms (×8).
+  const MIN_DISTANCE = 0.3;
   // Hiérarchie des noms : échelle typographique de ratio 1,25. Le titre sous le numéro d'un
   // dossier de premier niveau mesure NUM_TITLE_EM × la taille du numéro (16 px à la vue de
   // départ) ; chaque niveau plus bas est 1,25 fois plus petit, et un fichier est encore un cran
@@ -1416,7 +1419,7 @@ void main() {
       const NS = "http://www.w3.org/2000/svg";
       const L = Math.min(item.maxLevels, maxRevealLevel());
       const W = 300;
-      const H = 112;
+      const H = 132;
       const X0 = 40;
       const X1 = W - 12;
       const Y0 = 18;
@@ -1437,11 +1440,11 @@ void main() {
       const wrap = doc.createElement("div");
       wrap.className = "ng-reveal";
       const svg = el("svg", { viewBox: `0 0 ${W} ${H}`, class: "ng-reveal-chart", role: "group", "aria-labelledby": nameEl.id, "aria-describedby": `${uid}-reveal-help` });
-      for (const g of [0.5, 1, 2, 4]) {
+      for (const g of [0.25, 0.5, 1, 2, 4, 8]) {
         const y = yOf(g);
         svg.appendChild(el("line", { x1: X0 - 4, x2: X1, y1: y, y2: y, class: g === 1 ? "ng-reveal-ref" : "ng-reveal-grid" }));
         const t = el("text", { x: X0 - 8, y: y + 3.5, class: "ng-reveal-axis", "text-anchor": "end", "aria-hidden": "true" });
-        t.textContent = g === 0.5 ? "×0,5" : `×${g}`;
+        t.textContent = g < 1 ? `×${String(g).replace(".", ",")}` : `×${g}`;
         svg.appendChild(t);
       }
       const ref = el("text", { x: X1, y: yOf(1) + 11, class: "ng-reveal-axis", "text-anchor": "end", "aria-hidden": "true" });
@@ -1657,7 +1660,7 @@ void main() {
       if (pinch && pointers.size === 2) {
         const [a, b] = [...pointers.values()];
         const d = Math.hypot(a[0] - b[0], a[1] - b[1]);
-        state.distance = Math.min(9, Math.max(0.6, pinch.distance * (pinch.d / Math.max(1, d))));
+        state.distance = Math.min(9, Math.max(MIN_DISTANCE, pinch.distance * (pinch.d / Math.max(1, d))));
         state.distanceGoal = null;
         poke();
         return;
@@ -1701,7 +1704,7 @@ void main() {
     function onWheel(ev) {
       ev.preventDefault();
       state.distanceGoal = null;
-      state.distance = Math.min(9, Math.max(0.6, state.distance * Math.exp(ev.deltaY * 0.0012)));
+      state.distance = Math.min(9, Math.max(MIN_DISTANCE, state.distance * Math.exp(ev.deltaY * 0.0012)));
       poke();
     }
     canvas.addEventListener("pointerdown", onDown);
@@ -2069,20 +2072,21 @@ void main() {
 .ng-row-reveal { grid-template-rows: auto auto; row-gap: 2px; padding-top: 4px; }
 .ng-row-reveal .ng-row-name { grid-column: 1 / -1; cursor: default; }
 .ng-reveal { grid-column: 1 / -1; }
-.ng-reveal-chart { display: block; width: 100%; height: 112px; overflow: visible; touch-action: none; }
+.ng-reveal-chart { display: block; width: 100%; height: 132px; overflow: visible; touch-action: none; }
 .ng-reveal-grid { stroke: #3a3a3a; stroke-width: 1; }
 .ng-reveal-ref { stroke: #7a7a7a; stroke-width: 1; stroke-dasharray: 3 3; }
 .ng-reveal-axis { font-size: 9.5px; fill: var(--text-muted, #a3a3a3); font-variant-numeric: tabular-nums; }
 .ng-reveal-line { stroke: var(--interactive-accent, #8a5cf5); stroke-width: 2; stroke-linejoin: round; }
 .ng-reveal-hit { fill: transparent; }
-.ng-reveal-dot { fill: #ffffff; stroke: var(--interactive-accent, #8a5cf5); stroke-width: 2; }
+.ng-reveal-dot { fill: #ffffff; stroke: none; filter: drop-shadow(0 1px 2px rgba(0,0,0,0.5)); }
 .ng-reveal-value { font-size: 10px; font-weight: 600; fill: var(--text-normal, #dadada); font-variant-numeric: tabular-nums; pointer-events: none; }
 .ng-reveal-point { cursor: ns-resize; outline: none; }
-.ng-reveal-point:focus-visible .ng-reveal-dot, .ng-reveal-point.ng-dragging .ng-reveal-dot { stroke-width: 3; r: 7.5px; }
-.ng-reveal-point:focus-visible .ng-reveal-hit { stroke: var(--interactive-accent, #8a5cf5); stroke-width: 2; }
+.ng-reveal-point.ng-dragging .ng-reveal-dot { r: 7px; }
+/* Focus clavier seulement : anneau blanc discret autour du point (aucun contour au clic ou au toucher). */
+.ng-reveal-point:focus-visible .ng-reveal-hit { stroke: rgba(255,255,255,0.7); stroke-width: 1.5; r: 10px; }
 .ng-reveal-help { font-size: 11px; line-height: 1.3; color: var(--text-muted, #a3a3a3); margin: 0 0 2px; }
 .ng-panel.ng-tighter .ng-reveal-help { display: none; }
-.ng-panel.ng-tightest .ng-reveal-chart { height: 100px; }
+.ng-panel.ng-tightest .ng-reveal-chart { height: 116px; }
 /* Dernier niveau : les titres de section ne sont plus affichés (toujours lus par les lecteurs d'écran). */
 .ng-root .ng-panel.ng-tightest .ng-panel-section { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 .ng-panel.ng-tightest .ng-panel-group + .ng-panel-group { border-top: 1px solid #3a3a3a; margin-top: 3px; padding-top: 3px; }
@@ -2092,8 +2096,8 @@ void main() {
 .ng-root .ng-panel input[type=range]::-webkit-slider-runnable-track { height: var(--ng-thumb); margin: 0; border: 0; border-radius: 0; box-shadow: none; background: linear-gradient(var(--ng-accent), var(--ng-accent)) left center / var(--ng-fill, 0%) 4px no-repeat, linear-gradient(var(--ng-track), var(--ng-track)) left center / 100% 4px no-repeat; }
 .ng-root .ng-panel input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; border: 0; background: var(--ng-track); }
 .ng-root .ng-panel input[type=range]::-moz-range-progress { height: 4px; border-radius: 2px; background: var(--ng-accent); }
-.ng-root .ng-panel input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; box-sizing: border-box; position: static; top: auto; width: var(--ng-thumb); height: var(--ng-thumb); margin: 0; border-radius: 50%; background: #ffffff; border: 2px solid var(--ng-accent); box-shadow: 0 1px 3px rgba(0,0,0,0.5); cursor: grab; transform: none; }
-.ng-root .ng-panel input[type=range]::-moz-range-thumb { box-sizing: border-box; width: 16px; height: 16px; border-radius: 50%; background: #ffffff; border: 2px solid var(--ng-accent); box-shadow: 0 1px 3px rgba(0,0,0,0.5); cursor: grab; }
+.ng-root .ng-panel input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; box-sizing: border-box; position: static; top: auto; width: var(--ng-thumb); height: var(--ng-thumb); margin: 0; border-radius: 50%; background: #ffffff; border: 0; box-shadow: 0 1px 3px rgba(0,0,0,0.5); cursor: grab; transform: none; }
+.ng-root .ng-panel input[type=range]::-moz-range-thumb { box-sizing: border-box; width: 16px; height: 16px; border-radius: 50%; background: #ffffff; border: 0; box-shadow: 0 1px 3px rgba(0,0,0,0.5); cursor: grab; }
 .ng-root .ng-panel input[type=range]:active::-webkit-slider-thumb { cursor: grabbing; }
 .ng-root .ng-panel select { height: 26px; min-height: 0; width: 100%; font: inherit; font-size: 13px; line-height: 1; color: var(--text-normal, #dadada); background-color: var(--background-modifier-form-field, #2a2a2a); border: 1px solid #7a7a7a; border-radius: 6px; padding: 0 8px; cursor: pointer; box-shadow: none; }
 .ng-root .ng-panel input[type=checkbox] { width: 18px; height: 18px; margin: 0; accent-color: var(--interactive-accent, #8a5cf5); cursor: pointer; }
@@ -2101,8 +2105,8 @@ void main() {
 .ng-root .ng-panel-reset:hover { background: var(--interactive-hover, #3f3f3f); }
 .ng-root .ng-panel :focus { outline: none; }
 .ng-root .ng-panel :focus-visible, .ng-root .ng-controls button:focus-visible, .ng-root .ng-dimswitch button:focus-visible, .ng-root .ng-card button:focus-visible, .ng-root .ng-legend-row:focus-visible { outline: 2px solid var(--interactive-accent, #8a5cf5); outline-offset: 2px; box-shadow: 0 0 0 4px rgba(0,0,0,0.6); }
-.ng-root .ng-panel input[type=range]:focus-visible { outline-offset: 0; border-radius: 6px; box-shadow: none; }
-.ng-root .ng-panel input[type=range]:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 3px var(--background-secondary, #242424), 0 0 0 5px var(--interactive-accent, #8a5cf5); }
+.ng-root .ng-panel input[type=range]:focus-visible { outline: none; box-shadow: none; }
+.ng-root .ng-panel input[type=range]:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 2px var(--background-secondary, #242424), 0 0 0 3.5px rgba(255,255,255,0.7); }
 /* Peu de hauteur : lignes resserrées (appliqué quand le panneau déborderait). */
 .ng-panel.ng-tight .ng-row { min-height: 26px; }
 .ng-panel.ng-tight .ng-root .ng-panel-section, .ng-root .ng-panel.ng-tight .ng-panel-section { margin-top: 6px; }
