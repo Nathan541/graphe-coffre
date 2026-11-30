@@ -57,6 +57,8 @@ class GraphView extends obsidian.ItemView {
   async onClose() {
     if (this.graph) this.graph.destroy();
     this.graph = null;
+    this.background = null;
+    this.plugin.syncChrome();
   }
 
   // Menu « ••• » de l'onglet : les actions du graphe, seul accès sur mobile où les boutons sont masqués.
@@ -93,7 +95,11 @@ class GraphView extends obsidian.ItemView {
       settings: this.plugin.settings,
       onSettingsChange: (next) => this.plugin.saveSettings(next),
       onOpen: (node) => this.plugin.openPath(node.path),
-      onFolder: (node) => this.plugin.revealFolder(node.path)
+      onFolder: (node) => this.plugin.revealFolder(node.path),
+      onBackground: (bg) => {
+        this.background = bg;
+        this.plugin.syncChrome();
+      }
     });
   }
 }
@@ -113,6 +119,10 @@ class GrapheCoffrePlugin extends obsidian.Plugin {
       this.registerEvent(this.app.vault.on("delete", refresh));
       this.registerEvent(this.app.vault.on("rename", refresh));
       this.registerEvent(this.app.metadataCache.on("resolved", refresh));
+      const chrome = () => this.syncChrome();
+      this.registerEvent(this.app.workspace.on("active-leaf-change", chrome));
+      this.registerEvent(this.app.workspace.on("layout-change", chrome));
+      chrome();
     });
     // Clic sur un dossier dans l'explorateur de fichiers : le graphe ouvert fait le focus dessus.
     if (typeof document !== "undefined") {
@@ -228,7 +238,27 @@ class GrapheCoffrePlugin extends obsidian.Plugin {
   }
 
 
+  // Mobile : tant que le graphe est la vue affichée, l'en-tête d'Obsidian et la zone de statut
+  // prennent la couleur de son fond (classe et variable posées sur <body>, styles dans styles.css).
+  syncChrome() {
+    const body = typeof document !== "undefined" ? document.body : null;
+    if (!body || !body.classList) return;
+    const ws = this.app.workspace;
+    const isMobile = (obsidian.Platform && obsidian.Platform.isMobile) || body.classList.contains("is-mobile");
+    const view = ws.getActiveViewOfType ? ws.getActiveViewOfType(GraphView) : null;
+    const bg = isMobile && view && view.background;
+    body.classList.toggle("graphe-coffre-chrome", !!bg);
+    body.classList.toggle("graphe-coffre-chrome-dark", !!(bg && bg.dark));
+    if (bg) body.style.setProperty("--graphe-coffre-bg", bg.color);
+    else body.style.removeProperty("--graphe-coffre-bg");
+  }
+
   onunload() {
+    const body = typeof document !== "undefined" ? document.body : null;
+    if (body && body.classList) {
+      body.classList.remove("graphe-coffre-chrome", "graphe-coffre-chrome-dark");
+      body.style.removeProperty("--graphe-coffre-bg");
+    }
     if (this.timer !== null) window.clearTimeout(this.timer);
     this.timer = null;
     if (this.saveTimer !== null) {

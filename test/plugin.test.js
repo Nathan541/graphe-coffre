@@ -95,6 +95,7 @@ function fakeApp(paths, resolved) {
     metadataCache: { resolvedLinks: resolved, on },
     workspace: {
       onLayoutReady: (cb) => cb(),
+      on,
       getLeavesOfType: () => [],
       getLeaf: () => ({ openFile: async (f) => opened.push(f.path) })
     }
@@ -350,4 +351,32 @@ test("réglages : apparition des noms par niveau", () => {
   const a = NG.sanitizeSettings({});
   a.labelReveal[0] = 3;
   assert.equal(NG.DEFAULT_SETTINGS.labelReveal[0], 0.5, "valeurs par défaut non modifiées");
+});
+
+test("mobile : en-tête teinté seulement quand le graphe est la vue active", () => {
+  const classes = new Set(["is-mobile"]);
+  const props = {};
+  globalThis.document = Object.assign(globalThis.document || {}, {
+    body: {
+      classList: { contains: (c) => classes.has(c), toggle: (c, on) => (on ? classes.add(c) : classes.delete(c)), remove: (...cs) => cs.forEach((c) => classes.delete(c)) },
+      style: { setProperty: (k, v) => (props[k] = v), removeProperty: (k) => delete props[k] }
+    }
+  });
+  const app = fakeApp(["a.md"], {});
+  const plugin = new Plugin_(app);
+  const view = new I.GraphView({ app }, plugin);
+  view.background = { color: "rgb(19, 19, 20)", dark: true };
+  let active = view;
+  app.workspace.getActiveViewOfType = () => active;
+  plugin.syncChrome();
+  assert.ok(classes.has("graphe-coffre-chrome"));
+  assert.equal(props["--graphe-coffre-bg"], "rgb(19, 19, 20)");
+  active = null;
+  plugin.syncChrome();
+  assert.ok(!classes.has("graphe-coffre-chrome"));
+  assert.equal(props["--graphe-coffre-bg"], undefined);
+  classes.delete("is-mobile");
+  active = view;
+  plugin.syncChrome();
+  assert.ok(!classes.has("graphe-coffre-chrome"), "ordinateur : rien ne change");
 });

@@ -664,7 +664,7 @@ void main() {
   let instanceCount = 0;
   function createNeuronGraph(container, graph, options) {
     const uid = `ng${++instanceCount}`;
-    const opts = Object.assign({ seed: 1, onOpen: null, onFolder: null, onSettingsChange: null, title: "", subtitle: "", settings: null }, options || {});
+    const opts = Object.assign({ seed: 1, onOpen: null, onFolder: null, onBackground: null, onSettingsChange: null, title: "", subtitle: "", settings: null }, options || {});
     const doc = container.ownerDocument || document;
     const win = doc.defaultView || window;
     container.classList.add("ng-root");
@@ -775,6 +775,8 @@ void main() {
       const S = state.settings;
       state.theme = resolveTheme();
       container.style.background = cssRgb(state.theme.bg);
+      // L'hôte peut accorder le reste de l'écran (en-tête d'Obsidian sur mobile) à ce fond.
+      if (opts.onBackground) opts.onBackground({ color: cssRgb(state.theme.bg), dark: !state.theme.light });
       // Fond sombre : l'interface du graphe garde des couleurs claires, même si Obsidian est en
       // thème clair (sinon texte foncé sur fond sombre, illisible). Fond clair : couleurs du thème.
       container.classList.toggle("ng-dark", !state.theme.light);

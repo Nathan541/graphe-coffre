@@ -32,7 +32,7 @@
   const app = {
     vault: { getFiles: () => files, getName: () => set.title, getAbstractFileByPath: (p) => files.find((f) => f.path === p) || null, on: () => ({}) },
     metadataCache: { resolvedLinks: resolved, on: () => ({}) },
-    workspace: { onLayoutReady: (cb) => cb(), getLeavesOfType: () => [], getLeaf: () => ({ openFile: async (f) => window.opened.push(f.path) }) }
+    workspace: { onLayoutReady: (cb) => cb(), on: () => ({}), getLeavesOfType: () => [], getLeaf: () => ({ openFile: async (f) => window.opened.push(f.path) }) }
   };
 
   fetch("../plugin/main.js").then((r) => r.text()).then(async (code) => {
