@@ -2010,6 +2010,10 @@ void main() {
 .ng-controls button:hover, .ng-card button:hover { background: var(--interactive-hover, #3f3f3f); }
 .is-mobile .ng-root .ng-controls, .ng-root.ng-mobile .ng-controls { display: none; }
 .is-mobile .ng-root .ng-legend, .ng-root.ng-mobile .ng-legend { bottom: 96px; }
+/* Mobile : légende resserrée (jauge, titre et lignes plus serrés) pour libérer de la place au graphe. */
+.is-mobile .ng-root .ng-bar, .ng-root.ng-mobile .ng-bar { height: 6px; margin-bottom: 6px; }
+.is-mobile .ng-root .ng-legend-title, .ng-root.ng-mobile .ng-legend-title { font-size: 20px; margin: 0 0 2px; }
+.is-mobile .ng-root .ng-legend-row, .ng-root.ng-mobile .ng-legend-row { min-height: 24px; padding: 0 6px; gap: 7px; }
 .is-mobile .ng-root .ng-card, .ng-root.ng-mobile .ng-card { bottom: 96px; }
 .ng-dimswitch { position: absolute; right: 16px; top: 16px; display: none; padding: 3px; gap: 2px; border-radius: 999px; background: var(--background-secondary, #242424); border: 1px solid var(--background-modifier-border, #363636); }
 .ng-dimswitch button { font: inherit; font-size: 13px; font-weight: 600; color: var(--text-muted, #a3a3a3); background: none; border: 0; border-radius: 999px; padding: 5px 12px; box-shadow: none; cursor: pointer; }

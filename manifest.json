@@ -1,7 +1,7 @@
 {
   "id": "graphe-coffre",
   "name": "Graphe du coffre",
-  "version": "0.10.0",
+  "version": "0.10.1",
   "minAppVersion": "1.5.0",
   "description": "Graphe 3D du coffre : filaments multicolores animés, couleur par dossier, bascule 2D / 3D. Ordinateur et mobile.",
   "author": "Nathan Mollet",
