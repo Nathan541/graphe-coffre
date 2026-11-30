@@ -105,9 +105,9 @@ const NeuronGraph = (function () {
     sphereGap: 0.6,
     labels: "dossiers",
     // Zoom à partir duquel les noms apparaissent, par niveau d'arborescence (index 0 = niveau 1),
-    // séparément pour les dossiers et pour les fichiers. ×1 = vue de départ ; ×0,5 = toujours
-    // visibles ; ×4 = seulement en zoomant fort. Un niveau absent prend sa valeur par défaut.
-    labelReveal: { folders: [], files: [] },
+    // dossiers et fichiers confondus. ×1 = vue de départ ; ×0,5 = toujours visibles ; ×4 =
+    // seulement en zoomant fort. Un niveau non réglé prend sa valeur par défaut.
+    labelReveal: [],
     legend: true
   };
   const SETTINGS_SCHEMA = [
@@ -149,30 +149,23 @@ const NeuronGraph = (function () {
       ]
     }
   ];
-  // Valeur par défaut d'apparition : dossiers ×0,5 au niveau 1 puis ×1, ×1,5, ×2,5, ×3,9…
-  // (facteur 1,6 par niveau) ; un fichier apparaît 1,3 fois plus tard qu'un dossier du même niveau.
-  function revealDefault(kind, level) {
-    const folder = level <= 1 ? 0.5 : Math.min(4, 0.6 * Math.pow(1.6, level - 1));
-    return kind === "folders" ? folder : Math.min(4, Math.max(0.5, (level <= 1 ? 0.5 : folder) * 1.3));
+  // Valeur par défaut d'apparition : ×0,5 au niveau 1 (toujours visibles), puis ×1, ×1,5,
+  // ×2,5, ×3,9… (facteur 1,6 par niveau), plafonné à ×4.
+  function revealDefault(level) {
+    return level <= 1 ? 0.5 : Math.min(4, 0.6 * Math.pow(1.6, level - 1));
   }
-  function revealValue(reveal, kind, level) {
-    const list = reveal && Array.isArray(reveal[kind]) ? reveal[kind] : [];
-    const v = list[level - 1];
-    return typeof v === "number" && Number.isFinite(v) ? v : revealDefault(kind, level);
+  function revealValue(reveal, level) {
+    const v = Array.isArray(reveal) ? reveal[level - 1] : undefined;
+    return typeof v === "number" && Number.isFinite(v) ? v : revealDefault(level);
   }
-  // Accepte l'ancien format (0.10.0 : quatre valeurs communes, la dernière valant pour 4 et plus).
+  // Une valeur par niveau. Reprend aussi le format de la 0.11.0 (courbe des dossiers conservée).
   function sanitizeReveal(v, item) {
-    const clean = (list) => (Array.isArray(list) ? list.slice(0, item.maxLevels).map((x) => (typeof x === "number" && Number.isFinite(x) ? Math.min(item.max, Math.max(item.min, x)) : null)) : []);
-    if (Array.isArray(v)) {
-      const old = clean(v);
-      return { folders: old.slice(), files: old.slice() };
-    }
-    if (v && typeof v === "object") return { folders: clean(v.folders), files: clean(v.files) };
-    return { folders: [], files: [] };
+    const list = Array.isArray(v) ? v : v && typeof v === "object" && Array.isArray(v.folders) ? v.folders : [];
+    return list.slice(0, item.maxLevels).map((x) => (typeof x === "number" && Number.isFinite(x) ? Math.min(item.max, Math.max(item.min, x)) : null));
   }
   function sanitizeSettings(input) {
     const out = Object.assign({}, DEFAULT_SETTINGS);
-    out.labelReveal = { folders: [], files: [] };
+    out.labelReveal = [];
     if (!input || typeof input !== "object") return out;
     for (const sec of SETTINGS_SCHEMA) {
       for (const item of sec.items) {
@@ -1003,8 +996,7 @@ void main() {
     // les 15 % qui précèdent le seuil.
     function revealAlpha(i, ownDepth, groupDepth, fit) {
       const n = state.graph.nodes[i];
-      const kind = n.kind === "folder" ? "folders" : "files";
-      const threshold = revealValue(state.settings.labelReveal, kind, n.path ? n.path.split("/").length : 1);
+      const threshold = revealValue(state.settings.labelReveal, n.path ? n.path.split("/").length : 1);
       const depth = groupDepth.get(n.group) || ownDepth;
       const zoom = (NUM_REF_DEPTH * fit) / Math.max(0.05, depth);
       const t = (zoom / threshold - 0.85) / 0.15;
@@ -1412,39 +1404,32 @@ void main() {
       fill();
       return panel;
     }
-    // Niveaux présents dans le coffre : profondeur du chemin (« 2 Domaines » = 1,
-    // « 2 Domaines/Casquette » = 2, une note dedans = 3). Sert à dessiner le graphique.
-    function revealLevels() {
-      const folders = new Set();
-      const files = new Set();
-      for (const n of state.graph.nodes) {
-        if (n.kind === "root" || !n.path) continue;
-        const level = n.path.split("/").length;
-        (n.kind === "folder" ? folders : files).add(level);
-      }
-      const max = Math.max(1, ...folders, ...files);
-      return { folders, files, max };
+    // Niveau le plus profond du coffre : profondeur du chemin (« 2 Domaines » = 1,
+    // « 2 Domaines/Casquette » = 2, une note dedans = 3), dossiers et fichiers confondus.
+    function maxRevealLevel() {
+      let max = 1;
+      for (const n of state.graph.nodes) if (n.kind !== "root" && n.path) max = Math.max(max, n.path.split("/").length);
+      return max;
     }
-    // Graphique « Apparition des noms par niveau » : en abscisse les niveaux réellement présents
-    // dans le coffre, en ordonnée le zoom d'apparition (échelle logarithmique ×0,5 à ×4). Deux
-    // séries : Dossiers (ronds, trait plein) et Fichiers (carrés, pointillés). Chaque point se
-    // glisse verticalement ou se règle au clavier (curseur accessible). Reconstruit quand le
-    // coffre change, donc le nombre de niveaux suit l'arborescence.
+    // Graphique « Apparition des noms par niveau » : un point par niveau de l'arborescence
+    // réellement présent dans le coffre (dossiers et fichiers de ce niveau confondus), en
+    // ordonnée le zoom d'apparition (échelle logarithmique ×0,5 à ×4). Chaque point se glisse
+    // verticalement ou se règle au clavier (curseur accessible). Reconstruit quand le coffre
+    // change, donc le nombre de points suit l'arborescence.
     function buildRevealChart(item, nameEl) {
       const NS = "http://www.w3.org/2000/svg";
-      const lv = revealLevels();
-      const L = Math.min(item.maxLevels, lv.max);
+      const L = Math.min(item.maxLevels, maxRevealLevel());
       const W = 300;
-      const H = 128;
+      const H = 112;
       const X0 = 40;
       const X1 = W - 12;
       const Y0 = 18;
-      const Y1 = H - 34;
+      const Y1 = H - 22;
       const lmin = Math.log(item.min);
       const lmax = Math.log(item.max);
       const yOf = (v) => Y0 + (1 - (Math.log(v) - lmin) / (lmax - lmin)) * (Y1 - Y0);
       const vOf = (y) => Math.exp(lmin + (1 - (Math.min(Y1, Math.max(Y0, y)) - Y0) / (Y1 - Y0)) * (lmax - lmin));
-      const slot = (k) => (L === 1 ? (X0 + X1) / 2 : X0 + 20 + (k * (X1 - X0 - 36)) / (L - 1));
+      const xOf = (k) => (L === 1 ? (X0 + X1) / 2 : X0 + 20 + (k * (X1 - X0 - 36)) / (L - 1));
       const fmt = (v) => `×${(Math.round(v * 10) / 10).toFixed(1).replace(".", ",")}`;
       const el = (tag, attrs) => {
         const e = doc.createElementNS(NS, tag);
@@ -1455,10 +1440,6 @@ void main() {
       nameEl.id = `${uid}-reveal-name`;
       const wrap = doc.createElement("div");
       wrap.className = "ng-reveal";
-      const key = doc.createElement("div");
-      key.className = "ng-reveal-key";
-      key.setAttribute("aria-hidden", "true");
-      key.innerHTML = '<span class="ng-reveal-key-folders">Dossiers</span><span class="ng-reveal-key-files">Fichiers</span>';
       const svg = el("svg", { viewBox: `0 0 ${W} ${H}`, class: "ng-reveal-chart", role: "group", "aria-labelledby": nameEl.id, "aria-describedby": `${uid}-reveal-help` });
       for (const g of [0.5, 1, 2, 4]) {
         const y = yOf(g);
@@ -1467,115 +1448,92 @@ void main() {
         t.textContent = g === 0.5 ? "×0,5" : `×${g}`;
         svg.appendChild(t);
       }
-      const ref = el("text", { x: X0 + 2, y: yOf(1) - 3, class: "ng-reveal-axis ng-reveal-refname", "text-anchor": "start", "aria-hidden": "true" });
+      const ref = el("text", { x: X1, y: yOf(1) + 11, class: "ng-reveal-axis", "text-anchor": "end", "aria-hidden": "true" });
       ref.textContent = "vue de départ";
       svg.appendChild(ref);
       for (let k = 0; k < L; k++) {
-        const t = el("text", { x: slot(k), y: H - 4, class: "ng-reveal-axis", "text-anchor": "middle", "aria-hidden": "true" });
+        const t = el("text", { x: xOf(k), y: H - 4, class: "ng-reveal-axis", "text-anchor": "middle", "aria-hidden": "true" });
         t.textContent = L > 6 ? `${k + 1}` : `Niv. ${k + 1}`;
         svg.appendChild(t);
       }
-      const reveal = state.settings[item.key] || { folders: [], files: [] };
-      const values = { folders: [], files: [] };
-      for (const kind of ["folders", "files"]) for (let lvl = 1; lvl <= L; lvl++) values[kind][lvl - 1] = revealValue(reveal, kind, lvl);
-      const series = [];
-      for (const kind of ["folders", "files"]) {
-        const present = [];
-        for (let lvl = 1; lvl <= L; lvl++) if (lv[kind].has(lvl)) present.push(lvl);
-        if (!present.length) continue;
-        const both = (lvl) => lv.folders.has(lvl) && lv.files.has(lvl);
-        // Les deux séries d'un même niveau sont légèrement décalées pour ne pas se recouvrir.
-        const xOf = (lvl) => slot(lvl - 1) + (both(lvl) ? (kind === "folders" ? -7 : 7) : 0);
-        const line = el("polyline", { class: `ng-reveal-line ng-reveal-${kind}`, fill: "none" });
-        svg.appendChild(line);
-        const points = present.map((lvl) => {
-          const name = kind === "folders" ? "Dossiers" : "Fichiers";
-          const g = el("g", { class: `ng-reveal-point ng-reveal-${kind}`, tabindex: 0, role: "slider", "aria-orientation": "vertical", "aria-label": `${name} de niveau ${lvl}`, "aria-valuemin": item.min, "aria-valuemax": item.max });
-          const hit = el("circle", { r: 13, class: "ng-reveal-hit" });
-          const dot = kind === "folders" ? el("circle", { r: 5.5, class: "ng-reveal-dot" }) : el("rect", { width: 10, height: 10, rx: 1.5, class: "ng-reveal-dot" });
-          const label = el("text", { class: "ng-reveal-value", "text-anchor": "middle", "aria-hidden": "true" });
-          g.append(hit, dot, label);
-          return { g, hit, dot, label, lvl, kind, name };
-        });
-        series.push({ kind, line, points, xOf });
-      }
-      // Points ajoutés après les deux lignes : ils restent au-dessus.
-      for (const s of series) for (const p of s.points) svg.appendChild(p.g);
+      const values = [];
+      for (let lvl = 1; lvl <= L; lvl++) values[lvl - 1] = revealValue(state.settings[item.key], lvl);
+      const line = el("polyline", { class: "ng-reveal-line", fill: "none" });
+      svg.appendChild(line);
+      const points = values.map((_, k) => {
+        const g = el("g", { class: "ng-reveal-point", tabindex: 0, role: "slider", "aria-orientation": "vertical", "aria-label": `Niveau ${k + 1}`, "aria-valuemin": item.min, "aria-valuemax": item.max });
+        const hit = el("circle", { r: 13, class: "ng-reveal-hit" });
+        const dot = el("circle", { r: 5.5, class: "ng-reveal-dot" });
+        const label = el("text", { class: "ng-reveal-value", "text-anchor": "middle", "aria-hidden": "true" });
+        g.append(hit, dot, label);
+        svg.appendChild(g);
+        return { g, hit, dot, label };
+      });
       const draw = () => {
-        for (const s of series) {
-          s.line.setAttribute("points", s.points.map((p) => `${s.xOf(p.lvl).toFixed(1)},${yOf(values[s.kind][p.lvl - 1]).toFixed(1)}`).join(" "));
-          for (const p of s.points) {
-            const v = values[s.kind][p.lvl - 1];
-            const x = s.xOf(p.lvl);
-            const y = yOf(v);
-            p.hit.setAttribute("cx", x.toFixed(1));
-            p.hit.setAttribute("cy", y.toFixed(1));
-            if (s.kind === "folders") {
-              p.dot.setAttribute("cx", x.toFixed(1));
-              p.dot.setAttribute("cy", y.toFixed(1));
-            } else {
-              p.dot.setAttribute("x", (x - 5).toFixed(1));
-              p.dot.setAttribute("y", (y - 5).toFixed(1));
-            }
-            // Valeur au-dessus pour les dossiers, en dessous pour les fichiers.
-            p.label.setAttribute("x", x.toFixed(1));
-            p.label.setAttribute("y", (s.kind === "folders" ? y - 9 : y + 17).toFixed(1));
-            p.label.textContent = fmt(v);
-            p.g.setAttribute("aria-valuenow", v.toFixed(2));
-            const when = v <= item.min + 0.001 ? "toujours visibles" : `visibles à partir d'un zoom ${fmt(v)}, la vue de départ valant ×1`;
-            p.g.setAttribute("aria-valuetext", `${p.name} de niveau ${p.lvl} : ${when}`);
+        line.setAttribute("points", values.map((v, k) => `${xOf(k).toFixed(1)},${yOf(v).toFixed(1)}`).join(" "));
+        points.forEach((p, k) => {
+          const x = xOf(k);
+          const y = yOf(values[k]);
+          for (const c of [p.hit, p.dot]) {
+            c.setAttribute("cx", x.toFixed(1));
+            c.setAttribute("cy", y.toFixed(1));
           }
-        }
+          p.label.setAttribute("x", x.toFixed(1));
+          p.label.setAttribute("y", (y - 9).toFixed(1));
+          p.label.textContent = fmt(values[k]);
+          p.g.setAttribute("aria-valuenow", values[k].toFixed(2));
+          const when = values[k] <= item.min + 0.001 ? "toujours visibles" : `visibles à partir d'un zoom ${fmt(values[k])}, la vue de départ valant ×1`;
+          p.g.setAttribute("aria-valuetext", `Noms de niveau ${k + 1} : ${when}`);
+        });
       };
       const commit = () => {
         draw();
-        const next = { folders: values.folders.slice(), files: values.files.slice() };
-        applySettings({ [item.key]: next });
+        // Les niveaux au-delà de ceux affichés gardent leur valeur enregistrée.
+        const saved = Array.isArray(state.settings[item.key]) ? state.settings[item.key].slice() : [];
+        values.forEach((v, k) => (saved[k] = v));
+        applySettings({ [item.key]: saved });
       };
-      for (const s of series) {
-        for (const p of s.points) {
-          const set = (v) => {
-            values[s.kind][p.lvl - 1] = Math.min(item.max, Math.max(item.min, v));
-            commit();
+      points.forEach((p, k) => {
+        const set = (v) => {
+          values[k] = Math.min(item.max, Math.max(item.min, v));
+          commit();
+        };
+        p.g.addEventListener("keydown", (ev) => {
+          const v = values[k];
+          const steps = { ArrowUp: v * 1.1, ArrowRight: v * 1.1, ArrowDown: v / 1.1, ArrowLeft: v / 1.1, PageUp: v * 1.5, PageDown: v / 1.5, Home: item.min, End: item.max };
+          if (!(ev.key in steps)) return;
+          ev.preventDefault();
+          set(steps[ev.key]);
+        });
+        p.g.addEventListener("pointerdown", (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          p.g.focus({ preventScroll: true });
+          p.g.setPointerCapture?.(ev.pointerId);
+          p.g.classList.add("ng-dragging");
+          const move = (e) => {
+            const r = svg.getBoundingClientRect();
+            const scale = Math.min(r.width / W, r.height / H) || 1;
+            const offY = (r.height - H * scale) / 2;
+            set(vOf((e.clientY - r.top - offY) / scale));
           };
-          p.g.addEventListener("keydown", (ev) => {
-            const v = values[s.kind][p.lvl - 1];
-            const steps = { ArrowUp: v * 1.1, ArrowRight: v * 1.1, ArrowDown: v / 1.1, ArrowLeft: v / 1.1, PageUp: v * 1.5, PageDown: v / 1.5, Home: item.min, End: item.max };
-            if (!(ev.key in steps)) return;
-            ev.preventDefault();
-            set(steps[ev.key]);
-          });
-          p.g.addEventListener("pointerdown", (ev) => {
-            ev.preventDefault();
-            ev.stopPropagation();
-            p.g.focus({ preventScroll: true });
-            p.g.setPointerCapture?.(ev.pointerId);
-            p.g.classList.add("ng-dragging");
-            const move = (e) => {
-              const r = svg.getBoundingClientRect();
-              const scale = Math.min(r.width / W, r.height / H) || 1;
-              const offY = (r.height - H * scale) / 2;
-              set(vOf((e.clientY - r.top - offY) / scale));
-            };
-            const up = () => {
-              p.g.classList.remove("ng-dragging");
-              p.g.removeEventListener("pointermove", move);
-              p.g.removeEventListener("pointerup", up);
-              p.g.removeEventListener("pointercancel", up);
-            };
-            p.g.addEventListener("pointermove", move);
-            p.g.addEventListener("pointerup", up);
-            p.g.addEventListener("pointercancel", up);
-          });
-        }
-      }
+          const up = () => {
+            p.g.classList.remove("ng-dragging");
+            p.g.removeEventListener("pointermove", move);
+            p.g.removeEventListener("pointerup", up);
+            p.g.removeEventListener("pointercancel", up);
+          };
+          p.g.addEventListener("pointermove", move);
+          p.g.addEventListener("pointerup", up);
+          p.g.addEventListener("pointercancel", up);
+        });
+      });
       draw();
       const help = doc.createElement("div");
       help.className = "ng-reveal-help";
       help.id = `${uid}-reveal-help`;
-      const filesHidden = state.settings.labels !== "toutes" && lv.files.size;
-      help.textContent = `Niveaux 1 à ${L} présents dans le coffre. Plus un point est haut, plus il faut zoomer pour voir ces noms.${filesHidden ? " Les noms de fichiers n'apparaissent qu'avec « Noms affichés : Toutes les notes »." : ""}`;
-      wrap.append(key, svg, help);
+      help.textContent = `Un point par niveau de l'arborescence (1 à ${L}), dossiers et fichiers confondus. Plus un point est haut, plus il faut zoomer pour voir ces noms.`;
+      wrap.append(svg, help);
       return wrap;
     }
     function renderCard() {
@@ -2115,16 +2073,11 @@ void main() {
 .ng-row-reveal { grid-template-rows: auto auto; row-gap: 2px; padding-top: 4px; }
 .ng-row-reveal .ng-row-name { grid-column: 1 / -1; cursor: default; }
 .ng-reveal { grid-column: 1 / -1; }
-.ng-reveal-chart { display: block; width: 100%; height: 128px; overflow: visible; touch-action: none; }
-.ng-reveal-key { display: flex; gap: 14px; font-size: 11px; color: var(--text-muted, #a3a3a3); margin: 0 0 -6px 40px; }
-.ng-reveal-key span::before { content: ""; display: inline-block; vertical-align: middle; width: 16px; margin-right: 5px; border-top: 2px solid var(--interactive-accent, #8a5cf5); }
-.ng-reveal-key .ng-reveal-key-files::before { border-top: 2px dashed #63f1ff; }
+.ng-reveal-chart { display: block; width: 100%; height: 112px; overflow: visible; touch-action: none; }
 .ng-reveal-grid { stroke: #3a3a3a; stroke-width: 1; }
 .ng-reveal-ref { stroke: #7a7a7a; stroke-width: 1; stroke-dasharray: 3 3; }
 .ng-reveal-axis { font-size: 9.5px; fill: var(--text-muted, #a3a3a3); font-variant-numeric: tabular-nums; }
 .ng-reveal-line { stroke: var(--interactive-accent, #8a5cf5); stroke-width: 2; stroke-linejoin: round; }
-.ng-reveal-line.ng-reveal-files { stroke: #63f1ff; stroke-dasharray: 4 3; }
-.ng-reveal-files .ng-reveal-dot { stroke: #63f1ff; }
 .ng-reveal-hit { fill: transparent; }
 .ng-reveal-dot { fill: #ffffff; stroke: var(--interactive-accent, #8a5cf5); stroke-width: 2; }
 .ng-reveal-value { font-size: 10px; font-weight: 600; fill: var(--text-normal, #dadada); font-variant-numeric: tabular-nums; pointer-events: none; }
@@ -2133,7 +2086,7 @@ void main() {
 .ng-reveal-point:focus-visible .ng-reveal-hit { stroke: var(--interactive-accent, #8a5cf5); stroke-width: 2; }
 .ng-reveal-help { font-size: 11px; line-height: 1.3; color: var(--text-muted, #a3a3a3); margin: 0 0 2px; }
 .ng-panel.ng-tighter .ng-reveal-help { display: none; }
-.ng-panel.ng-tightest .ng-reveal-chart { height: 112px; }
+.ng-panel.ng-tightest .ng-reveal-chart { height: 100px; }
 /* Dernier niveau : les titres de section ne sont plus affichés (toujours lus par les lecteurs d'écran). */
 .ng-root .ng-panel.ng-tightest .ng-panel-section { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 .ng-panel.ng-tightest .ng-panel-group + .ng-panel-group { border-top: 1px solid #3a3a3a; margin-top: 3px; padding-top: 3px; }

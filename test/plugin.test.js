@@ -342,23 +342,19 @@ test("Échap depuis l'explorateur pendant un focus dossier : vue par défaut", a
   assert.deepEqual(calls, ["reset"], "clavier dans une note : ignoré");
 });
 
-test("réglages : apparition des noms par niveau, dossiers et fichiers", () => {
+test("réglages : apparition des noms, une valeur par niveau", () => {
   const NG = I.NeuronGraph;
-  assert.deepEqual(NG.sanitizeSettings({}).labelReveal, { folders: [], files: [] });
-  assert.deepEqual(NG.sanitizeSettings(null).labelReveal, { folders: [], files: [] });
-  // Ancien format (0.10.0) : quatre valeurs communes.
-  assert.deepEqual(NG.sanitizeSettings({ labelReveal: [0.1, 2, 9, 3] }).labelReveal, { folders: [0.5, 2, 4, 3], files: [0.5, 2, 4, 3] });
-  const r = NG.sanitizeSettings({ labelReveal: { folders: [1, "a", 2], files: [3] } }).labelReveal;
-  assert.deepEqual(r, { folders: [1, null, 2], files: [3] });
-  // Niveau non réglé : valeur par défaut, croissante avec la profondeur, fichiers après dossiers.
-  assert.equal(NG.revealValue(r, "folders", 2), NG.revealDefault("folders", 2));
-  assert.equal(NG.revealValue(r, "folders", 3), 2);
-  assert.equal(NG.revealValue(r, "files", 1), 3);
-  assert.equal(NG.revealDefault("folders", 1), 0.5);
-  for (let l = 2; l < 8; l++) {
-    assert.ok(NG.revealDefault("folders", l) >= NG.revealDefault("folders", l - 1));
-    assert.ok(NG.revealDefault("files", l) >= NG.revealDefault("folders", l));
-  }
+  assert.deepEqual(NG.sanitizeSettings({}).labelReveal, []);
+  assert.deepEqual(NG.sanitizeSettings(null).labelReveal, []);
+  assert.deepEqual(NG.sanitizeSettings({ labelReveal: [0.1, 2, 9, 3] }).labelReveal, [0.5, 2, 4, 3]);
+  // Format de la 0.11.0 : la courbe des dossiers est reprise.
+  assert.deepEqual(NG.sanitizeSettings({ labelReveal: { folders: [1, "a", 2], files: [3] } }).labelReveal, [1, null, 2]);
+  const r = [1, null, 2];
+  assert.equal(NG.revealValue(r, 2), NG.revealDefault(2));
+  assert.equal(NG.revealValue(r, 3), 2);
+  assert.equal(NG.revealValue(r, 7), NG.revealDefault(7));
+  assert.equal(NG.revealDefault(1), 0.5);
+  for (let l = 2; l < 10; l++) assert.ok(NG.revealDefault(l) >= NG.revealDefault(l - 1) && NG.revealDefault(l) <= 4);
 });
 
 test("mobile : en-tête teinté seulement quand le graphe est la vue active", () => {
