@@ -409,19 +409,15 @@ test("Échap depuis l'explorateur pendant un focus dossier : vue par défaut", a
   assert.deepEqual(calls, ["reset"], "clavier dans une note : ignoré");
 });
 
-test("réglages : apparition des noms, une valeur par niveau", () => {
+test("réglages : les noms ne dépendent plus du zoom, « Noms affichés » = Dossiers ou Aucun", () => {
   const NG = I.NeuronGraph;
-  assert.deepEqual(NG.sanitizeSettings({}).labelReveal, []);
-  assert.deepEqual(NG.sanitizeSettings(null).labelReveal, []);
-  assert.deepEqual(NG.sanitizeSettings({ labelReveal: [0.1, 2, 9, 3] }).labelReveal, [0.25, 2, 8, 3]);
-  // Format de la 0.11.0 : la courbe des dossiers est reprise.
-  assert.deepEqual(NG.sanitizeSettings({ labelReveal: { folders: [1, "a", 2], files: [3] } }).labelReveal, [1, null, 2]);
-  const r = [1, null, 2];
-  assert.equal(NG.revealValue(r, 2), NG.revealDefault(2));
-  assert.equal(NG.revealValue(r, 3), 2);
-  assert.equal(NG.revealValue(r, 7), NG.revealDefault(7));
-  assert.equal(NG.revealDefault(1), 0.5);
-  for (let l = 2; l < 10; l++) assert.ok(NG.revealDefault(l) >= NG.revealDefault(l - 1) && NG.revealDefault(l) <= 4);
+  const items = NG.SETTINGS_SCHEMA.flatMap((sec) => sec.items);
+  assert.ok(!items.some((it) => it.key === "labelReveal"), "apparition des noms par niveau retirée");
+  assert.deepEqual(items.find((it) => it.key === "labels").options.map((o) => o[0]), ["dossiers", "aucune"]);
+  // Anciennes valeurs enregistrées ignorées.
+  assert.deepEqual(NG.sanitizeSettings({ labelReveal: [0.1, 2, 9, 3] }).labelReveal, []);
+  assert.equal(NG.sanitizeSettings({ labels: "inconnu" }).labels, NG.DEFAULT_SETTINGS.labels);
+  assert.equal(NG.sanitizeSettings({ labels: "aucune" }).labels, "aucune");
 });
 
 test("mobile : en-tête teinté seulement quand le graphe est la vue active", () => {
@@ -470,6 +466,48 @@ test("mobile : la note ouverte depuis le graphe devient l'onglet actif", async (
   await plugin.openBeside("a.md", null);
   assert.deepEqual(calls, [["leaf", true], ["open", "a.md", true], ["active", true, true]]);
   assert.equal(synced, 1, "couleur du graphe recalculée après l'ouverture");
+});
+
+test("menu ••• d'une page : « Ouvrir dans le graphe »", async () => {
+  globalThis.document = globalThis.document || {};
+  const app = fakeApp(["P/a.md"], {});
+  const plugin = new Plugin_(app);
+  await plugin.onload();
+  const shown = [];
+  plugin.showFile = async (p) => shown.push(p);
+  const menuFor = (source) => {
+    const items = [];
+    const menu = { addItem(cb) { const it = { setTitle(t) { this.title = t; return this; }, setIcon(i) { this.icon = i; return this; }, onClick(f) { this.click = f; return this; } }; cb(it); items.push(it); return this; } };
+    app.handlers["file-menu"][0](menu, app.vault.getAbstractFileByPath("P/a.md"), source);
+    return items;
+  };
+  assert.equal(menuFor("file-explorer-context-menu").length, 0, "seulement dans le menu ••• de la page");
+  const items = menuFor("more-options");
+  assert.deepEqual(items.map((i) => [i.title, i.icon]), [["Ouvrir dans le graphe", "orbit"]]);
+  await items[0].click();
+  assert.deepEqual(shown, ["P/a.md"], "ordinateur : comme un clic dans l'explorateur");
+  // Mobile : le graphe revient au premier plan, devient actif et se centre sur la page.
+  obsidian.Platform = { isMobile: true };
+  try {
+    const view = new I.GraphView({ app }, plugin);
+    const selected = [];
+    view.graph = { selectPath: (p) => selected.push(p) };
+    const leaf = { view };
+    const calls = [];
+    plugin.activateView = async () => (calls.push("activate"), leaf);
+    app.workspace.setActiveLeaf = (l, o) => calls.push(["active", l === leaf, !!(o && o.focus)]);
+    app.workspace.getLeaf = () => { throw new Error("aucun nouvel onglet sur mobile"); };
+    let synced = 0;
+    plugin.syncChrome = () => synced++;
+    await plugin.openInGraph("P/a.md");
+    assert.deepEqual(calls, ["activate", ["active", true, true]]);
+    assert.deepEqual(selected, ["P/a.md"]);
+    assert.equal(synced, 1);
+    assert.equal(shown.length, 1);
+  } finally {
+    delete obsidian.Platform;
+  }
+  plugin.onunload();
 });
 
 test("disposition : la répulsion hiérarchique écarte les enfants de leur parent", () => {

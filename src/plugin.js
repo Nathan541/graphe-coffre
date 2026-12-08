@@ -134,6 +134,11 @@ class GrapheCoffrePlugin extends obsidian.Plugin {
     this.registerView(VIEW_TYPE, (leaf) => new GraphView(leaf, this));
     this.addRibbonIcon("orbit", "Graphe du coffre", () => this.activateView());
     this.addCommand({ id: "ouvrir", name: "Ouvrir le graphe du coffre", callback: () => this.activateView() });
+    // Menu « ••• » en haut d'une page : « Ouvrir dans le graphe » centre le graphe sur cette page.
+    this.registerEvent(this.app.workspace.on("file-menu", (menu, file, source) => {
+      if (source !== "more-options" || !(file instanceof obsidian.TFile)) return;
+      menu.addItem((item) => item.setTitle("Ouvrir dans le graphe").setIcon("orbit").onClick(() => this.openInGraph(file.path)));
+    }));
     this.app.workspace.onLayoutReady(() => {
       const refresh = () => this.scheduleRefresh();
       this.registerEvent(this.app.vault.on("create", refresh));
@@ -200,6 +205,25 @@ class GrapheCoffrePlugin extends obsidian.Plugin {
     }
     if (view && view.graph && view.graph.selectPath) view.graph.selectPath(path);
     await this.openBeside(path, view ? view.leaf : null);
+  }
+
+  // Menu « ••• » d'une page. Ordinateur : comme un clic dans l'explorateur (graphe centré sur la
+  // page, page à côté). Mobile : le graphe passe au premier plan, centré sur la page, sans rouvrir
+  // la page dans un nouvel onglet qui le recouvrirait.
+  async openInGraph(path) {
+    const isMobile = obsidian.Platform && obsidian.Platform.isMobile;
+    if (!isMobile) return this.showFile(path);
+    const leaf = await this.activateView();
+    if (leaf && this.app.workspace.setActiveLeaf) this.app.workspace.setActiveLeaf(leaf, { focus: true });
+    for (let tries = 0; tries < 20; tries++) {
+      const view = leaf && leaf.view;
+      if (view instanceof GraphView && view.graph) {
+        if (view.graph.selectPath) view.graph.selectPath(path);
+        break;
+      }
+      await new Promise((resolve) => window.setTimeout(resolve, 50));
+    }
+    this.syncChrome();
   }
 
   // Panneau de lecture à côté du graphe, natif d'Obsidian : un partage vertical créé une fois,

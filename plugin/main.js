@@ -133,8 +133,9 @@ const NeuronGraph = (function () {
       section: "Nœuds",
       items: [
         { key: "nodeSize", label: "Taille", type: "slider", min: 0.4, max: 2.5, step: 0.1 },
-        { key: "labels", label: "Noms affichés", type: "select", options: [["dossiers", "Dossiers"], ["toutes", "Toutes les notes"], ["aucune", "Aucun"]] },
-        { key: "labelReveal", label: "Apparition des noms par niveau", type: "reveal", min: 0.25, max: 8, maxLevels: 12 }
+        // Les noms ne dépendent plus du zoom (8 décembre 2026) : dossiers de premier niveau en vue
+        // d'ensemble, sous-dossiers directs du dossier ouvert ensuite.
+        { key: "labels", label: "Noms affichés", type: "select", options: [["dossiers", "Dossiers"], ["aucune", "Aucun"]] }
       ]
     },
     {
@@ -199,7 +200,14 @@ const NeuronGraph = (function () {
   const NUM_TITLE_EM = 0.5;
   const LABEL_SCALE = 1.25;
   const LABEL_FILE_RATIO = 0.85;
-  const LABEL_MIN_PX = 7;
+  // Plancher de lisibilité : aucun nom affiché sous 10 px (7 px avant, illisible).
+  const LABEL_MIN_PX = 10;
+  // Noms sans chevauchement : écart minimal entre deux noms (px), longueur maximale d'un nom
+  // avant coupure par « … » (em, nom complet au survol), hauteur d'une ligne (em).
+  const LABEL_GAP_PX = 3;
+  const LABEL_MAX_EM = 18;
+  const LABEL_LINE_EM = 1.2;
+  const LABEL_OFFSET_EM = 0.8;
   function labelBasePx(level, isFolder) {
     const px = (NUM_BASE_PX * NUM_TITLE_EM) / Math.pow(LABEL_SCALE, Math.min(4, level) - 1);
     return isFolder ? px : px * LABEL_FILE_RATIO;
@@ -827,6 +835,8 @@ void main() {
       focusSet: null,
       focusKey: null,
       focusAnchor: -1,
+      focusShow: null,
+      titleKey: null,
       distanceGoal: null,
       distanceBeforeFocus: null,
       hover: -1,
@@ -870,6 +880,7 @@ void main() {
       state.focusSet = null;
       state.focusKey = null;
       state.focusAnchor = -1;
+      state.focusShow = null;
       state.distanceGoal = null;
       state.distanceBeforeFocus = null;
       buildGeometry();
@@ -1007,7 +1018,9 @@ void main() {
       const nodeHi = new Float32Array(N);
       const keep = new Set();
       if (focus) {
-        for (let i = 0; i < N; i++) if (inFocus(i)) keep.add(i);
+        // Dossier ouvert : seule sa première couche (lui et son contenu direct) reste en clair.
+        if (state.focusShow) for (const i of state.focusShow) keep.add(i);
+        else for (let i = 0; i < N; i++) if (inFocus(i)) keep.add(i);
         for (const i of keep) nodeHi[i] = 1;
       } else if (sel < 0) nodeHi.fill(1);
       else {
@@ -1035,12 +1048,112 @@ void main() {
       gl.bufferData(gl.ARRAY_BUFFER, lineHi, gl.DYNAMIC_DRAW);
       state.dimGoal = focus ? 0.12 : sel < 0 ? 1 : 0.1;
       syncLegendFocus();
+      syncFolderTitle();
+    }
+
+    // Petit titre en haut à droite : nom du dossier ouvert. À chaque changement de dossier, il
+    // part de la place du nom cliqué dans le graphe et glisse jusqu'à son coin (sinon il entre en
+    // fondu). Un clic dessus remonte au dossier parent, puis à la vue d'ensemble.
+    function syncFolderTitle() {
+      const box = state.folderTitleEl;
+      if (!box) return;
+      const fi = state.focusSet ? state.focusAnchor : -1;
+      const label = fi >= 0 ? state.graph.nodes[fi].label : state.focusSet ? "Racine" : "";
+      const key = state.focusSet ? state.focusKey : null;
+      if (key === state.titleKey) return;
+      state.titleKey = key;
+      const old = box.querySelector(".ng-folder-title-text:not(.ng-out)");
+      if (old) {
+        old.classList.add("ng-out");
+        win.setTimeout(() => old.remove(), 260);
+      }
+      if (!key) {
+        box.classList.remove("ng-show");
+        return;
+      }
+      box.classList.add("ng-show");
+      // Même typographie que « Légende », suivie d'un point à la couleur du dossier dans le graphe.
+      // Grande catégorie (dossier de premier niveau) : son numéro au-dessus du nom, comme dans le
+      // graphe. Autres dossiers : le nom seul.
+      const node = fi >= 0 ? state.graph.nodes[fi] : null;
+      const isTop = !!node && node.parent === 0;
+      const text = doc.createElement("button");
+      text.type = "button";
+      text.className = `ng-folder-title-text${isTop ? " ng-top" : ""}`;
+      if (isTop) {
+        const digits = doc.createElement("span");
+        digits.className = "ng-folder-title-num";
+        digits.textContent = folderNumber(node.label, node.group);
+        text.appendChild(digits);
+      }
+      const name = doc.createElement("span");
+      name.className = "ng-folder-title-name";
+      name.appendChild(doc.createTextNode(isTop ? folderTitle(label) : label));
+      const dotEl = doc.createElement("span");
+      dotEl.className = "ng-legend-dot";
+      dotEl.textContent = ".";
+      const grp = node ? node.group : state.focusGroup;
+      dotEl.style.color = grp >= 0 ? cssRgb(groupColor(grp, state.graph.groups.length)) : LEGEND_DOT;
+      name.appendChild(dotEl);
+      text.appendChild(name);
+      text.title = `${label} · remonter d'un niveau`;
+      text.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        const n = fi >= 0 ? state.graph.nodes[fi] : null;
+        if (n && n.parent > 0) pickFolder(n.parent);
+        else setFocus(null);
+      });
+      box.appendChild(text);
+      // Départ : position du nom cliqué dans le graphe, s'il était affiché.
+      const from = fi >= 0 && labelEls[fi] && labelEls[fi].style.display !== "none" && !labelEls[fi].classList.contains("ng-off") ?labelEls[fi].getBoundingClientRect() : null;
+      const to = text.getBoundingClientRect();
+      if (from && from.width > 0 && to.width > 0) {
+        text.style.transition = "none";
+        text.style.transform = `translate(${(from.left - to.left).toFixed(1)}px, ${(from.top - to.top).toFixed(1)}px) scale(${Math.max(0.2, Math.min(3, from.height / Math.max(1, to.height))).toFixed(2)})`;
+        text.style.opacity = "0.4";
+        void text.offsetWidth;
+        text.style.transition = "";
+        text.style.transform = "";
+        text.style.opacity = "";
+      } else {
+        text.classList.add("ng-enter");
+      }
     }
 
     // --- Étiquettes ---
     let labelEls = [];
+    // Placement sans chevauchement : largeur de chaque nom en em (mesurée une fois, sans reflow),
+    // et dernière position retenue autour de son point (pour que les noms ne sautent pas).
+    let labelWidthEm = [];
+    let labelSlot = [];
+    let measureCtx = null;
+    let measureFamily = "";
+    function textEm(text) {
+      if (!measureCtx) {
+        measureCtx = doc.createElement("canvas").getContext("2d");
+        measureFamily = win.getComputedStyle(labelsLayer).fontFamily || "sans-serif";
+      }
+      if (!measureCtx) return String(text || "").length * 0.55;
+      measureCtx.font = `400 100px ${measureFamily}`;
+      return measureCtx.measureText(String(text || "")).width / 100;
+    }
+    function labelEm(i) {
+      let w = labelWidthEm[i];
+      if (w != null) return w;
+      const n = state.graph.nodes[i];
+      if (n.kind === "folder" && n.parent === 0) {
+        // Numéro (1 em) au-dessus du titre (0,5 em).
+        w = Math.max(textEm(folderNumber(n.label, n.group)), textEm(folderTitle(n.label)) * NUM_TITLE_EM);
+      } else {
+        w = textEm(n.label);
+      }
+      labelWidthEm[i] = w;
+      return w;
+    }
     function buildLabels() {
       labelsLayer.textContent = "";
+      labelWidthEm = [];
+      labelSlot = [];
       labelEls = state.graph.nodes.map((n, i) => {
         const el = doc.createElement("div");
         const isTop = n.kind === "folder" && n.parent === 0;
@@ -1057,6 +1170,9 @@ void main() {
           el.append(digits, name);
         } else {
           el.textContent = n.label;
+          // Décalage par rapport au point calculé dans placeLabels (droite, gauche, dessus, dessous).
+          el.style.margin = "0";
+          el.title = n.label;
         }
         el.addEventListener("click", (ev) => {
           ev.stopPropagation();
@@ -1093,35 +1209,21 @@ void main() {
       });
       state.anchors = anchors;
     }
-    // Zoom effectif d'un nom (×1 à la vue de départ) comparé au seuil de son niveau ; fondu sur
-    // les 15 % qui précèdent le seuil.
-    function revealAlpha(i, ownDepth, groupDepth, fit) {
-      const n = state.graph.nodes[i];
-      const threshold = revealValue(state.settings.labelReveal, n.path ? n.path.split("/").length : 1);
-      const depth = groupDepth.get(n.group) || ownDepth;
-      const zoom = (NUM_REF_DEPTH * fit) / Math.max(0.05, depth);
-      const t = (zoom / threshold - 0.85) / 0.15;
-      if (t >= 1) return 1;
-      if (t <= 0) return 0;
-      return t * t * (3 - 2 * t);
-    }
+    // Noms affichés, sans condition de zoom :
+    // - vue d'ensemble : les dossiers de premier niveau, en permanence ;
+    // - dossier ouvert : tout son contenu direct, dossiers et fichiers (son nom à lui passe en titre) ;
+    // - survol et sélection : toujours nommés.
     function labelVisible(i) {
       const n = state.graph.nodes[i];
       if (state.selected >= 0) return i === state.selected || state.neighbors[state.selected].has(i);
       if (i === state.hover) return true;
-      // Focus : seules les étiquettes du dossier choisi restent, notes comprises si elles sont peu nombreuses.
+      if (state.settings.labels === "aucune") return false;
       if (state.focusSet) {
-        if (!inFocus(i)) return false;
-        if (state.settings.labels === "aucune") return false;
-        if (n.kind === "folder" || i === state.focusAnchor) return true;
-        return state.settings.labels === "toutes" || (state.focusCount || 0) <= 12;
+        if (state.focusShow) return i !== state.focusAnchor && state.focusShow.has(i);
+        // « Racine » de la légende : notes posées à la racine, nommées si elles sont peu nombreuses.
+        return inFocus(i) && (state.focusCount || 0) <= 12;
       }
-      const mode = state.settings.labels;
-      if (mode === "aucune") return false;
-      if (n.kind === "root") return false;
-      if (mode === "toutes") return true;
-      // « Dossiers » : tous les dossiers, sous-dossiers compris, gardent leur nom à côté de leur point.
-      return n.kind === "folder";
+      return n.kind === "folder" && n.parent === 0;
     }
 
     // --- Interface ---
@@ -1229,13 +1331,19 @@ void main() {
       controls.append(dimBtn, motionBtn, settingsBtn);
       const card = doc.createElement("div");
       card.className = "ng-card";
+      const folderTitle = doc.createElement("div");
+      folderTitle.className = "ng-folder-title";
+      folderTitle.setAttribute("aria-live", "polite");
+      state.folderTitleEl = folderTitle;
+      state.titleKey = null;
       const panel = buildPanel();
-      hud.append(head, dimSwitch, legend, controls, card, panel);
+      hud.append(head, dimSwitch, legend, controls, folderTitle, card, panel);
       state.headEl = head;
       state.card = card;
       state.panelEl = panel;
       paintLegend();
       syncLegendFocus();
+      syncFolderTitle();
       renderCard();
     }
 
@@ -1269,7 +1377,8 @@ void main() {
       return { center: c, radius: r, count };
     }
     // Focus : caméra centrée et rapprochée sur un ensemble de nœuds, le reste atténué. null annule.
-    function setFocus(key, set, group, anchor) {
+    // show : nœuds laissés en clair (première couche du dossier) ; sinon tout l'ensemble.
+    function setFocus(key, set, group, anchor, show) {
       const b = set && set.size ? boundsOf(set) : null;
       if (key && !b) return false;
       if (b && !state.focusSet) state.distanceBeforeFocus = state.distanceGoal != null ? state.distanceGoal : state.distance;
@@ -1277,6 +1386,7 @@ void main() {
       state.focusSet = b ? set : null;
       state.focusGroup = b ? group : -1;
       state.focusAnchor = b ? anchor : -1;
+      state.focusShow = b && show ? show : null;
       state.selected = -1;
       if (b) {
         state.focusCount = b.count;
@@ -1296,28 +1406,38 @@ void main() {
     function focusGroup(gi) {
       const nodes = state.graph.nodes;
       if (!(gi >= 0 && gi < state.graph.groups.length)) return setFocus(null);
+      // Groupe d'un dossier de premier niveau : même ouverture qu'un clic sur ce dossier.
+      const top = nodes.findIndex((n) => n.kind === "folder" && n.parent === 0 && n.group === gi);
+      if (top >= 0) return openFolder(top);
       const set = new Set();
       for (let i = 0; i < nodes.length; i++) if (nodes[i].group === gi) set.add(i);
-      const top = nodes.findIndex((n) => n.kind === "folder" && n.parent === 0 && n.group === gi);
-      return setFocus(`group:${gi}`, set, gi, top);
+      return setFocus(`group:${gi}`, set, gi, -1);
     }
-    // Focus sur un dossier du coffre (sous-dossiers compris), par son chemin. Le même chemin une
-    // seconde fois, ou un chemin vide ou inconnu, revient à la vue d'ensemble.
+    // Ouvre un dossier : la caméra cadre tout son contenu (comme avant), mais seule sa première
+    // couche reste en clair et nommée : lui-même et tout son contenu direct (dossiers et
+    // fichiers), sans ce qui est plus profond.
+    function openFolder(fi) {
+      const nodes = state.graph.nodes;
+      const n = nodes[fi];
+      if (!n || n.kind !== "folder") return setFocus(null);
+      const set = new Set();
+      const prefix = `${n.path}/`;
+      for (let i = 0; i < nodes.length; i++) if (nodes[i].path === n.path || nodes[i].path.startsWith(prefix)) set.add(i);
+      // Première couche complète : sous-dossiers, notes et fichiers posés directement dedans
+      // (ex. « Aréa » montre toutes ses aréas). Lu par le parent, pas par les voisins.
+      const show = new Set([fi]);
+      for (let i = 0; i < nodes.length; i++) if (nodes[i].parent === fi) show.add(i);
+      return setFocus(`dir:${n.path}`, set, n.parent === 0 ? n.group : -1, fi, show);
+    }
+    // Focus sur un dossier du coffre, par son chemin. Le même chemin une seconde fois, ou un
+    // chemin vide ou inconnu, revient à la vue d'ensemble.
     // force : focus garanti (pas d'annulation si ce dossier est déjà mis en avant).
     function focusFolder(path, force) {
       const nodes = state.graph.nodes;
       const fi = path ? nodes.findIndex((n) => n.kind === "folder" && n.path === path) : -1;
       if (fi < 0) return setFocus(null);
-      if (nodes[fi].parent === 0) {
-        const gi = nodes[fi].group;
-        return focusGroup(state.focusGroup === gi && !force ? -1 : gi);
-      }
-      const key = `dir:${path}`;
-      if (state.focusKey === key && !force) return setFocus(null);
-      const set = new Set();
-      const prefix = `${path}/`;
-      for (let i = 0; i < nodes.length; i++) if (nodes[i].path === path || nodes[i].path.startsWith(prefix)) set.add(i);
-      return setFocus(key, set, -1, fi);
+      if (state.focusKey === `dir:${path}` && !force) return setFocus(null);
+      return openFolder(fi);
     }
 
     function toggleFlat() {
@@ -1692,6 +1812,7 @@ void main() {
       state.focusSet = null;
       state.focusKey = null;
       state.focusAnchor = -1;
+      state.focusShow = null;
       state.selected = -1;
       state.distanceBeforeFocus = null;
       state.targetGoal = [0, 0, 0];
@@ -1709,6 +1830,7 @@ void main() {
         state.focusSet = null;
         state.focusKey = null;
         state.focusAnchor = -1;
+        state.focusShow = null;
         state.distanceGoal = state.distanceBeforeFocus;
         state.distanceBeforeFocus = null;
       }
@@ -2027,6 +2149,7 @@ void main() {
         const ca = transform(m, P[k * 3], P[k * 3 + 1], P[k * 3 + 2] * (1 - state.flat));
         if (ca[3] > 0.05) groupDepth.set(n.group, ca[3]);
       }
+      const items = [];
       for (let i = 0; i < labelEls.length; i++) {
         const el = labelEls[i];
         if (!labelVisible(i)) {
@@ -2042,32 +2165,113 @@ void main() {
         const y = (1 - ((c[1] / c[3]) * 0.5 + 0.5)) * cssH;
         // Affichage laissé à la feuille de style (bloc pour les notes, colonne pour les numéros).
         if (el.style.display) el.style.display = "";
-        el.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
         // Toutes les étiquettes suivent la profondeur comme les numéros des dossiers : elles
         // grossissent en zoomant et rapetissent au loin (taille de base à la vue de départ).
         let px;
-        if (el.classList.contains("ng-num")) {
+        const isNum = el.classList.contains("ng-num");
+        if (isNum) {
           // Environ 32 px à la vue de départ, 48 px au maximum ; le titre et l'espace en sont des proportions fixes.
           px = Math.min(NUM_MAX_PX, Math.max(NUM_MIN_PX, (NUM_BASE_PX * NUM_REF_DEPTH) / c[3]));
         } else {
           const n = state.graph.nodes[i];
           const base = labelBasePx(labelLevel(n), n.kind === "folder");
           const depth = groupDepth.get(n.group) || c[3];
-          px = Math.min(base * (NUM_MAX_PX / NUM_BASE_PX), Math.max(LABEL_MIN_PX, (base * NUM_REF_DEPTH) / depth));
+          px = Math.max(LABEL_MIN_PX, Math.min(base * (NUM_MAX_PX / NUM_BASE_PX), (base * NUM_REF_DEPTH) / depth));
         }
         const size = `${px.toFixed(1)}px`;
         if (el.style.fontSize !== size) el.style.fontSize = size;
         el.classList.toggle("ng-selected", i === state.selected);
-        // Apparition par niveau : le nom se montre en fondu une fois le zoom de son niveau atteint.
-        // Sélection, survol et dossier mis en avant restent toujours nommés.
-        const forced = state.selected >= 0 || i === state.hover || i === state.focusAnchor;
-        const alpha = forced ? 1 : revealAlpha(i, c[3], groupDepth, fit);
-        if (alpha <= 0.01) {
-          el.style.display = "none";
+        // Plus d'apparition selon le zoom : un nom retenu par labelVisible est toujours affiché,
+        // sauf s'il chevaucherait un nom plus important (voir arrangeLabels).
+        if (el.style.opacity) el.style.opacity = "";
+        items.push({ i, x, y, px, isNum, rank: labelRank(i) });
+      }
+      arrangeLabels(items, cssW, cssH);
+    }
+
+    // Importance d'un nom pour le placement : survol, puis sélection, puis dossiers de premier
+    // niveau, puis dossiers (les moins profonds d'abord), puis notes et fichiers les plus reliés.
+    function labelRank(i) {
+      if (i === state.hover) return 4e6;
+      if (i === state.selected) return 3e6;
+      const n = state.graph.nodes[i];
+      if (n.kind === "folder" && n.parent === 0) return 2e6;
+      const nb = state.neighbors && state.neighbors[i] ? state.neighbors[i].size : 0;
+      return (n.kind === "folder" ? 1e6 - labelLevel(n) * 1e4 : 0) + Math.min(nb, 9999);
+    }
+
+    // Noms sans chevauchement. Chaque nom, du plus important au moins important, prend la première
+    // place libre autour de son point (à droite dessous comme avant, puis à droite dessus, à gauche,
+    // à mi-hauteur). S'il n'y a aucune place libre, il s'efface en fondu et réapparaît au survol ou
+    // en zoomant. La place retenue est réessayée en premier à l'image suivante, pour que les noms
+    // ne sautent pas pendant les mouvements.
+    function arrangeLabels(items, cssW, cssH) {
+      items.sort((a, b) => b.rank - a.rank || a.i - b.i);
+      const boxes = [];
+      const hits = (x0, y0, x1, y1) => {
+        for (let k = 0; k < boxes.length; k++) {
+          const b = boxes[k];
+          if (x0 < b[2] && x1 > b[0] && y0 < b[3] && y1 > b[1]) return true;
+        }
+        return false;
+      };
+      for (const it of items) {
+        const el = labelEls[it.i];
+        const tr = (dx, dy) => `translate(${(it.x + dx).toFixed(1)}px, ${(it.y + dy).toFixed(1)}px)`;
+        if (it.isNum) {
+          // Numéro de premier niveau : centré sur son point (CSS), jamais déplacé ni masqué.
+          const w = labelEm(it.i) * it.px;
+          const h = (1 + 0.2 + NUM_TITLE_EM * LABEL_LINE_EM) * it.px;
+          boxes.push([it.x - w / 2 - LABEL_GAP_PX, it.y - h / 2 - LABEL_GAP_PX, it.x + w / 2 + LABEL_GAP_PX, it.y + h / 2 + LABEL_GAP_PX]);
+          el.style.transform = tr(0, 0);
+          el.classList.remove("ng-off");
           continue;
         }
-        const op = alpha >= 0.99 ? "" : alpha.toFixed(2);
-        if (el.style.opacity !== op) el.style.opacity = op;
+        const full = it.i === state.hover || it.i === state.selected;
+        el.classList.toggle("ng-full", full);
+        const em = full ? labelEm(it.i) : Math.min(LABEL_MAX_EM, labelEm(it.i));
+        const w = em * it.px;
+        const h = LABEL_LINE_EM * it.px;
+        const o = LABEL_OFFSET_EM * it.px;
+        const slots = [
+          [o, o - h * 0.35],
+          [o, -h / 2],
+          [o, -o - h * 0.65],
+          [-o - w, o - h * 0.35],
+          [-o - w, -h / 2],
+          [-o - w, -o - h * 0.65],
+          [-w / 2, o + h * 0.2],
+          [-w / 2, -o - h * 1.2],
+        ];
+        const prev = labelSlot[it.i];
+        // Un nom effacé doit trouver un peu plus de place pour revenir : évite les clignotements.
+        const pad = LABEL_GAP_PX + (el.classList.contains("ng-off") ? 4 : 0);
+        let chosen = -1;
+        for (let pass = 0; pass < 2 && chosen < 0; pass++) {
+          for (let s = -1; s < slots.length; s++) {
+            const k = s < 0 ? prev : s;
+            if (k == null || (s >= 0 && k === prev)) continue;
+            const x0 = it.x + slots[k][0];
+            const y0 = it.y + slots[k][1];
+            // Premier passage : place entièrement dans la vue ; second : n'importe quelle place libre.
+            if (pass === 0 && (x0 < 4 || y0 < 4 || x0 + w > cssW - 4 || y0 + h > cssH - 4)) continue;
+            if (hits(x0 - pad, y0 - pad, x0 + w + pad, y0 + h + pad)) continue;
+            chosen = k;
+            break;
+          }
+        }
+        // Survol et sélection restent toujours nommés, quitte à recouvrir.
+        if (chosen < 0 && full) chosen = prev != null ? prev : 0;
+        if (chosen < 0) {
+          el.classList.add("ng-off");
+          continue;
+        }
+        labelSlot[it.i] = chosen;
+        const dx = slots[chosen][0];
+        const dy = slots[chosen][1];
+        boxes.push([it.x + dx - LABEL_GAP_PX, it.y + dy - LABEL_GAP_PX, it.x + dx + w + LABEL_GAP_PX, it.y + dy + h + LABEL_GAP_PX]);
+        el.style.transform = tr(dx, dy);
+        el.classList.remove("ng-off");
       }
     }
 
@@ -2130,6 +2334,10 @@ void main() {
 .ng-num-title { font-family: var(--font-interface, -apple-system, "Inter", system-ui, sans-serif); font-size: 0.5em; font-weight: 400; letter-spacing: 0; color: var(--text-muted, #a3a3a3); }
 .ng-label.ng-num.ng-selected { font-weight: 400; color: #ffffff; }
 .ng-label.ng-selected { color: var(--text-normal, #dadada); }
+.ng-label { transition: opacity 0.22s ease; }
+.ng-label:not(.ng-num) { max-width: 18em; overflow: hidden; text-overflow: ellipsis; text-shadow: 0 0 3px var(--background-primary, #1e1e1e), 0 0 6px var(--background-primary, #1e1e1e), 0 0 10px var(--background-primary, #1e1e1e); }
+.ng-label.ng-full { max-width: none; z-index: 2; color: var(--text-normal, #dadada); }
+.ng-label.ng-off { opacity: 0 !important; pointer-events: none; }
 .ng-hud { position: absolute; inset: 0; pointer-events: none; }
 .ng-hud > * { pointer-events: auto; }
 .ng-head { position: absolute; left: 20px; top: 16px; }
@@ -2162,6 +2370,19 @@ void main() {
 .is-mobile .ng-root .ng-head, .ng-root.ng-mobile .ng-head { right: 120px; }
 .ng-narrow .ng-controls { top: 66px; left: 20px; right: auto; }
 .ng-narrow .ng-card { left: 16px; right: 16px; max-width: none; }
+.ng-folder-title { position: absolute; right: 20px; top: 54px; max-width: 45%; display: flex; justify-content: flex-end; }
+.ng-narrow .ng-folder-title { top: 104px; }
+.is-mobile .ng-root .ng-folder-title, .ng-root.ng-mobile .ng-folder-title { top: 62px; }
+.ng-root .ng-folder-title .ng-folder-title-text { display: flex; flex-direction: column; align-items: flex-end; max-width: 100%; height: auto; margin: 0; padding: 2px 0; font: inherit; font-size: 26px; font-weight: 700; letter-spacing: -0.01em; line-height: 1.15; color: var(--text-normal, #f2f2f2); background: none; border: 0; box-shadow: none; cursor: pointer; text-align: right; text-shadow: 0 0 8px var(--background-primary, #1e1e1e); transform-origin: top left; transition: transform .45s cubic-bezier(.2,.8,.2,1), opacity .45s ease; }
+.ng-root .ng-folder-title .ng-folder-title-name { display: block; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ng-root .ng-folder-title .ng-folder-title-num { display: block; font-family: -apple-system, "Helvetica Neue", var(--font-interface, sans-serif); font-size: 44px; font-weight: 400; letter-spacing: -0.02em; line-height: 1; color: #ffffff; margin-bottom: 2px; }
+.is-mobile .ng-root .ng-folder-title .ng-folder-title-text, .ng-root.ng-mobile .ng-folder-title .ng-folder-title-text { font-size: 20px; }
+.is-mobile .ng-root .ng-folder-title .ng-folder-title-num, .ng-root.ng-mobile .ng-folder-title .ng-folder-title-num { font-size: 34px; }
+.ng-root .ng-folder-title .ng-folder-title-text:hover { background: none; color: #ffffff; }
+.ng-root .ng-folder-title .ng-folder-title-text.ng-out { position: absolute; right: 0; top: 0; opacity: 0; transform: translateY(-6px); pointer-events: none; transition: transform .25s ease, opacity .25s ease; }
+.ng-root .ng-folder-title .ng-folder-title-text.ng-enter { animation: ng-title-in .35s ease-out; }
+@keyframes ng-title-in { from { opacity: 0; transform: translateX(12px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .ng-root .ng-folder-title .ng-folder-title-text { transition: none; animation: none; } }
 .ng-card { position: absolute; right: 16px; bottom: 16px; max-width: 260px; padding: 12px 14px; border-radius: 10px; background: var(--background-secondary, #262626); border: 1px solid var(--background-modifier-border, #363636); opacity: 0; transform: translateY(6px); transition: opacity .2s, transform .2s; pointer-events: none; }
 .ng-card.ng-show { opacity: 1; transform: none; pointer-events: auto; }
 .ng-card-title { font-size: 14px; font-weight: 600; margin-bottom: 4px; color: var(--text-normal, #dadada); }
@@ -2408,6 +2629,11 @@ class GrapheCoffrePlugin extends obsidian.Plugin {
     this.registerView(VIEW_TYPE, (leaf) => new GraphView(leaf, this));
     this.addRibbonIcon("orbit", "Graphe du coffre", () => this.activateView());
     this.addCommand({ id: "ouvrir", name: "Ouvrir le graphe du coffre", callback: () => this.activateView() });
+    // Menu « ••• » en haut d'une page : « Ouvrir dans le graphe » centre le graphe sur cette page.
+    this.registerEvent(this.app.workspace.on("file-menu", (menu, file, source) => {
+      if (source !== "more-options" || !(file instanceof obsidian.TFile)) return;
+      menu.addItem((item) => item.setTitle("Ouvrir dans le graphe").setIcon("orbit").onClick(() => this.openInGraph(file.path)));
+    }));
     this.app.workspace.onLayoutReady(() => {
       const refresh = () => this.scheduleRefresh();
       this.registerEvent(this.app.vault.on("create", refresh));
@@ -2474,6 +2700,25 @@ class GrapheCoffrePlugin extends obsidian.Plugin {
     }
     if (view && view.graph && view.graph.selectPath) view.graph.selectPath(path);
     await this.openBeside(path, view ? view.leaf : null);
+  }
+
+  // Menu « ••• » d'une page. Ordinateur : comme un clic dans l'explorateur (graphe centré sur la
+  // page, page à côté). Mobile : le graphe passe au premier plan, centré sur la page, sans rouvrir
+  // la page dans un nouvel onglet qui le recouvrirait.
+  async openInGraph(path) {
+    const isMobile = obsidian.Platform && obsidian.Platform.isMobile;
+    if (!isMobile) return this.showFile(path);
+    const leaf = await this.activateView();
+    if (leaf && this.app.workspace.setActiveLeaf) this.app.workspace.setActiveLeaf(leaf, { focus: true });
+    for (let tries = 0; tries < 20; tries++) {
+      const view = leaf && leaf.view;
+      if (view instanceof GraphView && view.graph) {
+        if (view.graph.selectPath) view.graph.selectPath(path);
+        break;
+      }
+      await new Promise((resolve) => window.setTimeout(resolve, 50));
+    }
+    this.syncChrome();
   }
 
   // Panneau de lecture à côté du graphe, natif d'Obsidian : un partage vertical créé une fois,

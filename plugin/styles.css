@@ -10,6 +10,10 @@
 .ng-num-title { font-family: var(--font-interface, -apple-system, "Inter", system-ui, sans-serif); font-size: 0.5em; font-weight: 400; letter-spacing: 0; color: var(--text-muted, #a3a3a3); }
 .ng-label.ng-num.ng-selected { font-weight: 400; color: #ffffff; }
 .ng-label.ng-selected { color: var(--text-normal, #dadada); }
+.ng-label { transition: opacity 0.22s ease; }
+.ng-label:not(.ng-num) { max-width: 18em; overflow: hidden; text-overflow: ellipsis; text-shadow: 0 0 3px var(--background-primary, #1e1e1e), 0 0 6px var(--background-primary, #1e1e1e), 0 0 10px var(--background-primary, #1e1e1e); }
+.ng-label.ng-full { max-width: none; z-index: 2; color: var(--text-normal, #dadada); }
+.ng-label.ng-off { opacity: 0 !important; pointer-events: none; }
 .ng-hud { position: absolute; inset: 0; pointer-events: none; }
 .ng-hud > * { pointer-events: auto; }
 .ng-head { position: absolute; left: 20px; top: 16px; }
@@ -42,6 +46,19 @@
 .is-mobile .ng-root .ng-head, .ng-root.ng-mobile .ng-head { right: 120px; }
 .ng-narrow .ng-controls { top: 66px; left: 20px; right: auto; }
 .ng-narrow .ng-card { left: 16px; right: 16px; max-width: none; }
+.ng-folder-title { position: absolute; right: 20px; top: 54px; max-width: 45%; display: flex; justify-content: flex-end; }
+.ng-narrow .ng-folder-title { top: 104px; }
+.is-mobile .ng-root .ng-folder-title, .ng-root.ng-mobile .ng-folder-title { top: 62px; }
+.ng-root .ng-folder-title .ng-folder-title-text { display: flex; flex-direction: column; align-items: flex-end; max-width: 100%; height: auto; margin: 0; padding: 2px 0; font: inherit; font-size: 26px; font-weight: 700; letter-spacing: -0.01em; line-height: 1.15; color: var(--text-normal, #f2f2f2); background: none; border: 0; box-shadow: none; cursor: pointer; text-align: right; text-shadow: 0 0 8px var(--background-primary, #1e1e1e); transform-origin: top left; transition: transform .45s cubic-bezier(.2,.8,.2,1), opacity .45s ease; }
+.ng-root .ng-folder-title .ng-folder-title-name { display: block; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ng-root .ng-folder-title .ng-folder-title-num { display: block; font-family: -apple-system, "Helvetica Neue", var(--font-interface, sans-serif); font-size: 44px; font-weight: 400; letter-spacing: -0.02em; line-height: 1; color: #ffffff; margin-bottom: 2px; }
+.is-mobile .ng-root .ng-folder-title .ng-folder-title-text, .ng-root.ng-mobile .ng-folder-title .ng-folder-title-text { font-size: 20px; }
+.is-mobile .ng-root .ng-folder-title .ng-folder-title-num, .ng-root.ng-mobile .ng-folder-title .ng-folder-title-num { font-size: 34px; }
+.ng-root .ng-folder-title .ng-folder-title-text:hover { background: none; color: #ffffff; }
+.ng-root .ng-folder-title .ng-folder-title-text.ng-out { position: absolute; right: 0; top: 0; opacity: 0; transform: translateY(-6px); pointer-events: none; transition: transform .25s ease, opacity .25s ease; }
+.ng-root .ng-folder-title .ng-folder-title-text.ng-enter { animation: ng-title-in .35s ease-out; }
+@keyframes ng-title-in { from { opacity: 0; transform: translateX(12px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .ng-root .ng-folder-title .ng-folder-title-text { transition: none; animation: none; } }
 .ng-card { position: absolute; right: 16px; bottom: 16px; max-width: 260px; padding: 12px 14px; border-radius: 10px; background: var(--background-secondary, #262626); border: 1px solid var(--background-modifier-border, #363636); opacity: 0; transform: translateY(6px); transition: opacity .2s, transform .2s; pointer-events: none; }
 .ng-card.ng-show { opacity: 1; transform: none; pointer-events: auto; }
 .ng-card-title { font-size: 14px; font-weight: 600; margin-bottom: 4px; color: var(--text-normal, #dadada); }
