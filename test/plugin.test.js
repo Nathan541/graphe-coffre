@@ -75,7 +75,8 @@ globalThis.window = globalThis;
 const Plugin_ = require(path.join(ROOT, "plugin", "main.js"));
 const I = Plugin_.__internals;
 
-function fakeApp(paths, resolved) {
+// props : liens des propriétés (frontmatterLinks) par chemin de note, ex. { "a.md": ["B"] }.
+function fakeApp(paths, resolved, props) {
   const files = paths.map((p) => new TFile(p));
   const opened = [];
   const handlers = {};
@@ -92,7 +93,12 @@ function fakeApp(paths, resolved) {
       getAbstractFileByPath: (p) => files.find((f) => f.path === p) || null,
       on
     },
-    metadataCache: { resolvedLinks: resolved, on },
+    metadataCache: {
+      resolvedLinks: resolved,
+      on,
+      getFileCache: (f) => (props && props[f.path] ? { frontmatterLinks: props[f.path].map((link) => ({ link })) } : {}),
+      getFirstLinkpathDest: (link) => files.find((f) => f.path === link || f.path === `${link}.md` || f.basename === link) || null
+    },
     workspace: {
       onLayoutReady: (cb) => cb(),
       on,
@@ -120,6 +126,17 @@ test("collectVaultFiles : liens résolus, index exclu, ordre stable", () => {
   assert.deepEqual(files.find((f) => f.path === "a.md").links, ["b.md"]);
   assert.equal(files.find((f) => f.path === "img.png").kind, "file");
   assert.equal(I.signature(files), I.signature(I.collectVaultFiles(app)));
+});
+
+test("collectVaultFiles : liens du contenu et des propriétés réunis, sans doublon", () => {
+  const app = fakeApp(
+    ["a.md", "b.md", "D/c.md", "Index du coffre.md", "img.png"],
+    { "a.md": { "b.md": 1 } },
+    { "a.md": ["b", "c", "Index du coffre", "absent", "a"], "img.png": ["b"] }
+  );
+  const files = I.collectVaultFiles(app);
+  assert.deepEqual(files.find((f) => f.path === "a.md").links, ["D/c.md", "b.md"]);
+  assert.deepEqual(files.find((f) => f.path === "img.png").links, [], "seules les notes ont des liens");
 });
 
 test("chargement : vue, commande, bouton, écoute des changements", async () => {
@@ -246,9 +263,11 @@ test("explorateur : dossier → focus, vide → vue d'ensemble, graphe ramené s
   };
   // hits : sélecteurs qui trouvent un ancêtre ; folder : chemin du dossier cliqué.
   const click = (hits, folder) => ({
+    button: 0,
     target: {
       closest: (sel) => {
         if (sel === ".nav-folder-title") return folder ? { getAttribute: () => folder } : null;
+        if (sel === ".nav-file-title") return hits.includes(sel) ? { getAttribute: () => null } : null;
         return hits.some((h) => sel.includes(h)) ? {} : null;
       }
     }
@@ -265,6 +284,54 @@ test("explorateur : dossier → focus, vide → vue d'ensemble, graphe ramené s
   assert.equal(revealed, 1);
   assert.deepEqual(calls, [["P/A", true], ["P/A", true], ["", true]]);
   assert.equal(plugin._dom[0].type, "click");
+  plugin.onunload();
+});
+
+test("explorateur : clic sur un fichier → graphe centré dessus, page ouverte à côté", async () => {
+  globalThis.document = globalThis.document || {};
+  const app = fakeApp(["P/A/x.md", "P/y.md"], {});
+  const plugin = new Plugin_(app);
+  await plugin.onload();
+  const view = new I.GraphView({ app }, plugin);
+  const selected = [];
+  view.graph = { focusFolder: () => {}, selectPath: (p) => selected.push(p) };
+  view.contentEl = { clientWidth: 300, clientHeight: 300 };
+  app.workspace.getLeavesOfType = () => [{ view }];
+  const leaves = [view.leaf];
+  const sideOpened = [];
+  let splits = 0;
+  app.workspace.iterateAllLeaves = (cb) => leaves.forEach(cb);
+  app.workspace.createLeafBySplit = (from, dir) => {
+    splits++;
+    assert.equal(from, view.leaf);
+    assert.equal(dir, "vertical");
+    const leaf = { openFile: async (f) => sideOpened.push(f.path) };
+    leaves.push(leaf);
+    return leaf;
+  };
+  let stopped = 0;
+  const fileClick = (file, extra) => ({
+    button: 0,
+    preventDefault: () => {},
+    stopPropagation: () => stopped++,
+    ...extra,
+    target: {
+      closest: (sel) => {
+        if (sel === ".nav-file-title") return { getAttribute: () => file };
+        if (sel === ".nav-files-container") return {};
+        return null;
+      }
+    }
+  });
+  await plugin.onExplorerClick(fileClick("P/A/x.md"));
+  await plugin.onExplorerClick(fileClick("P/y.md"));
+  assert.deepEqual(selected, ["P/A/x.md", "P/y.md"], "graphe centré sur le fichier");
+  assert.deepEqual(sideOpened, ["P/A/x.md", "P/y.md"], "page ouverte dans le panneau d'à côté");
+  assert.equal(splits, 1, "panneau créé une fois puis réutilisé");
+  assert.equal(stopped, 2);
+  await plugin.onExplorerClick(fileClick("P/y.md", { metaKey: true }));
+  await plugin.onExplorerClick(fileClick("P/y.md", { button: 1 }));
+  assert.equal(selected.length, 2, "Cmd ou autre bouton : comportement d'Obsidian");
   plugin.onunload();
 });
 

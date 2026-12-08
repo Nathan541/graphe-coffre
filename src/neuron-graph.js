@@ -777,7 +777,7 @@ void main() {
   let instanceCount = 0;
   function createNeuronGraph(container, graph, options) {
     const uid = `ng${++instanceCount}`;
-    const opts = Object.assign({ seed: 1, onOpen: null, onFolder: null, onBackground: null, onSettingsChange: null, title: "", subtitle: "", settings: null }, options || {});
+    const opts = Object.assign({ seed: 1, onOpen: null, onSelect: null, onFolder: null, onBackground: null, onSettingsChange: null, title: "", subtitle: "", settings: null }, options || {});
     const doc = container.ownerDocument || document;
     const win = doc.defaultView || window;
     container.classList.add("ng-root");
@@ -1057,6 +1057,7 @@ void main() {
         el.addEventListener("click", (ev) => {
           ev.stopPropagation();
           if (n.kind === "folder") pickFolder(i);
+          else if (opts.onSelect && n.path) pickPage(i);
           else if (state.selected === i && opts.onOpen && n.path) opts.onOpen(n);
           else select(i);
         });
@@ -1668,6 +1669,19 @@ void main() {
       focusFolder(n.path, true);
       if (opts.onFolder) opts.onFolder(n);
     }
+    // Toucher une note ou un fichier : la caméra se centre dessus et l'hôte affiche la page à côté.
+    function pickPage(i) {
+      select(i);
+      if (opts.onSelect) opts.onSelect(state.graph.nodes[i]);
+    }
+    // Sélection d'une note ou d'un fichier par son chemin (clic dans l'explorateur), sans rappel
+    // vers l'hôte. Renvoie faux si le chemin n'est pas dans le graphe.
+    function selectPath(path) {
+      const i = path ? state.graph.nodes.findIndex((n) => (n.kind === "note" || n.kind === "file") && n.path === path) : -1;
+      if (i < 0) return false;
+      select(i);
+      return true;
+    }
     // Vue par défaut : focus et sélection levés, caméra recentrée, zoom et inclinaison d'origine.
     function resetView() {
       state.focusGroup = -1;
@@ -1790,6 +1804,7 @@ void main() {
       if (drag && !drag.moved) {
         const i = pick(drag.x, drag.y);
         if (i >= 0 && state.graph.nodes[i].kind === "folder") pickFolder(i);
+        else if (i >= 0 && opts.onSelect && (state.graph.nodes[i].kind === "note" || state.graph.nodes[i].kind === "file")) pickPage(i);
         else if (i >= 0 && i === state.selected && opts.onOpen) {
           const n = state.graph.nodes[i];
           if (n.kind === "note" || n.kind === "file") opts.onOpen(n);
@@ -2058,6 +2073,7 @@ void main() {
     return {
       setGraph,
       select,
+      selectPath,
       focusGroup,
       focusFolder,
       resetView,

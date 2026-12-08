@@ -8,13 +8,32 @@ const VIEW_TYPE = "graphe-coffre-view";
 const EXCLUDED = new Set(["Index du coffre.md"]);
 const REFRESH_DELAY_MS = 1500;
 
-// Fichiers du coffre et liens résolus, au format attendu par NeuronGraph.buildGraphFromFiles.
+// Liens d'une note : ceux du contenu de la page et ceux de ses propriétés (en-tête YAML).
+function noteLinks(app, file) {
+  if (file.extension !== "md") return [];
+  const out = new Set();
+  const add = (path) => {
+    if (path && path !== file.path && !EXCLUDED.has(path)) out.add(path);
+  };
+  // Liens résolus par Obsidian (contenu et, selon la version, propriétés).
+  const resolved = (app.metadataCache.resolvedLinks || {})[file.path] || {};
+  for (const path of Object.keys(resolved)) add(path);
+  // Liens des propriétés, ajoutés explicitement pour les versions d'Obsidian qui ne les résolvent pas.
+  const cache = app.metadataCache.getFileCache(file);
+  const list = (cache && cache.frontmatterLinks) || [];
+  for (const l of list) {
+    const dest = l && l.link ? app.metadataCache.getFirstLinkpathDest(l.link, file.path) : null;
+    if (dest) add(dest.path);
+  }
+  return Array.from(out);
+}
+
+// Fichiers du coffre et leurs liens, au format attendu par NeuronGraph.buildGraphFromFiles.
 function collectVaultFiles(app) {
-  const resolved = app.metadataCache.resolvedLinks || {};
   const files = [];
   for (const file of app.vault.getFiles()) {
     if (EXCLUDED.has(file.path)) continue;
-    const links = Object.keys(resolved[file.path] || {}).filter((p) => p !== file.path && !EXCLUDED.has(p));
+    const links = noteLinks(app, file);
     links.sort();
     files.push({ path: file.path, links, kind: file.extension === "md" ? "note" : "file" });
   }
@@ -94,7 +113,8 @@ class GraphView extends obsidian.ItemView {
       title: name,
       settings: this.plugin.settings,
       onSettingsChange: (next) => this.plugin.saveSettings(next),
-      onOpen: (node) => this.plugin.openPath(node.path),
+      onOpen: (node) => this.plugin.openBeside(node.path, this.leaf),
+      onSelect: (node) => this.plugin.openBeside(node.path, this.leaf),
       onFolder: (node) => this.plugin.revealFolder(node.path),
       onBackground: (bg) => {
         this.background = bg;
@@ -107,6 +127,7 @@ class GraphView extends obsidian.ItemView {
 class GrapheCoffrePlugin extends obsidian.Plugin {
   async onload() {
     this.timer = null;
+    this.sideLeaf = null;
     this.saveTimer = null;
     const stored = await this.loadData();
     this.settings = NeuronGraph.sanitizeSettings(stored && stored.settings);
@@ -134,7 +155,8 @@ class GrapheCoffrePlugin extends obsidian.Plugin {
   // Explorateur de fichiers :
   // - clic sur un dossier : le graphe s'ouvre (ou revient au premier plan) centré sur ce dossier ;
   // - clic dans le vide de l'explorateur, hors de tout dossier ou fichier : vue d'ensemble du coffre.
-  // La flèche qui déplie ou replie un dossier, et les fichiers, gardent leur seul rôle.
+  // - clic sur un fichier : la page s'affiche à côté du graphe, centré sur elle.
+  // La flèche qui déplie ou replie un dossier garde son seul rôle.
   onExplorerClick(ev) {
     const target = ev.target;
     if (!target || !target.closest) return;
@@ -144,7 +166,57 @@ class GrapheCoffrePlugin extends obsidian.Plugin {
     const title = target.closest(".nav-folder-title");
     const path = title ? title.getAttribute("data-path") : null;
     if (title && path && path !== "/") return this.showFolder(path);
+    // Clic simple sur un fichier (ordinateur) : la page s'ouvre à côté du graphe, centré sur elle.
+    // Cmd, Ctrl, Maj, Alt, un renommage en cours ou le mobile gardent le comportement d'Obsidian.
+    const fileTitle = target.closest(".nav-file-title");
+    if (fileTitle) {
+      const isMobile = obsidian.Platform && obsidian.Platform.isMobile;
+      const filePath = fileTitle.getAttribute("data-path");
+      if (isMobile || !filePath || ev.button !== 0 || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
+      if (target.closest("input, textarea, [contenteditable='true']")) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      return this.showFile(filePath);
+    }
     if (title || !target.closest(".tree-item-self, .nav-file-title")) return this.showFolder("");
+  }
+
+  // Ouvre ou ramène le graphe, le centre sur le fichier, et affiche la page dans le panneau d'à côté.
+  async showFile(path) {
+    let view = this.visibleGraphViews()[0];
+    if (!view) {
+      const leaf = await this.activateView();
+      for (let tries = 0; tries < 20; tries++) {
+        if (leaf && leaf.view instanceof GraphView && leaf.view.graph) {
+          view = leaf.view;
+          break;
+        }
+        await new Promise((resolve) => window.setTimeout(resolve, 50));
+      }
+    }
+    if (view && view.graph && view.graph.selectPath) view.graph.selectPath(path);
+    await this.openBeside(path, view ? view.leaf : null);
+  }
+
+  // Panneau de lecture à côté du graphe, natif d'Obsidian : un partage vertical créé une fois,
+  // puis réutilisé à chaque clic. Sur mobile, la page s'ouvre dans un nouvel onglet.
+  async openBeside(path, graphLeaf) {
+    const file = this.app.vault.getAbstractFileByPath(path);
+    if (!(file instanceof obsidian.TFile)) return;
+    const ws = this.app.workspace;
+    const isMobile = obsidian.Platform && obsidian.Platform.isMobile;
+    if (isMobile || !graphLeaf) {
+      await ws.getLeaf(true).openFile(file);
+      return;
+    }
+    let side = this.sideLeaf;
+    let alive = false;
+    if (side && side !== graphLeaf) ws.iterateAllLeaves((l) => { if (l === side) alive = true; });
+    if (!alive) {
+      side = ws.createLeafBySplit(graphLeaf, "vertical");
+      this.sideLeaf = side;
+    }
+    await side.openFile(file, { active: true });
   }
 
   // Ouvre ou ramène le graphe, puis applique le focus (chemin vide : vue d'ensemble). Un second
