@@ -437,11 +437,16 @@ test("mobile : en-tête teinté seulement quand le graphe est la vue active", ()
   const plugin = new Plugin_(app);
   const view = new I.GraphView({ app }, plugin);
   view.background = { color: "rgb(19, 19, 20)", dark: true };
+  view.contentEl = { clientWidth: 300 };
   let active = view;
   app.workspace.getActiveViewOfType = () => active;
   plugin.syncChrome();
   assert.ok(classes.has("graphe-coffre-chrome"));
   assert.equal(props["--graphe-coffre-bg"], "rgb(19, 19, 20)");
+  view.contentEl = { clientWidth: 0 };
+  plugin.syncChrome();
+  assert.ok(!classes.has("graphe-coffre-chrome"), "graphe actif mais masqué derrière une note : rien n'est teinté");
+  view.contentEl = { clientWidth: 300 };
   active = null;
   plugin.syncChrome();
   assert.ok(!classes.has("graphe-coffre-chrome"));
@@ -450,6 +455,21 @@ test("mobile : en-tête teinté seulement quand le graphe est la vue active", ()
   active = view;
   plugin.syncChrome();
   assert.ok(!classes.has("graphe-coffre-chrome"), "ordinateur : rien ne change");
+});
+
+test("mobile : la note ouverte depuis le graphe devient l'onglet actif", async () => {
+  globalThis.document = globalThis.document || {};
+  const app = fakeApp(["a.md"], {});
+  const plugin = new Plugin_(app);
+  const calls = [];
+  const leaf = { openFile: async (f, o) => calls.push(["open", f.path, !!(o && o.active)]) };
+  app.workspace.getLeaf = (split) => (calls.push(["leaf", split]), leaf);
+  app.workspace.setActiveLeaf = (l, o) => calls.push(["active", l === leaf, !!(o && o.focus)]);
+  let synced = 0;
+  plugin.syncChrome = () => synced++;
+  await plugin.openBeside("a.md", null);
+  assert.deepEqual(calls, [["leaf", true], ["open", "a.md", true], ["active", true, true]]);
+  assert.equal(synced, 1, "couleur du graphe recalculée après l'ouverture");
 });
 
 test("disposition : la répulsion hiérarchique écarte les enfants de leur parent", () => {

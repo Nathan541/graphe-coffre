@@ -2414,7 +2414,11 @@ class GrapheCoffrePlugin extends obsidian.Plugin {
       this.registerEvent(this.app.vault.on("delete", refresh));
       this.registerEvent(this.app.vault.on("rename", refresh));
       this.registerEvent(this.app.metadataCache.on("resolved", refresh));
-      const chrome = () => this.syncChrome();
+      // Vérifié tout de suite puis une fois l'affichage posé (l'onglet change avant d'être dessiné).
+      const chrome = () => {
+        this.syncChrome();
+        window.setTimeout(() => this.syncChrome(), 120);
+      };
       this.registerEvent(this.app.workspace.on("active-leaf-change", chrome));
       this.registerEvent(this.app.workspace.on("layout-change", chrome));
       chrome();
@@ -2480,7 +2484,12 @@ class GrapheCoffrePlugin extends obsidian.Plugin {
     const ws = this.app.workspace;
     const isMobile = obsidian.Platform && obsidian.Platform.isMobile;
     if (isMobile || !graphLeaf) {
-      await ws.getLeaf(true).openFile(file);
+      // Le nouvel onglet devient l'onglet actif : sans cela, le graphe restait « actif » sur mobile
+      // et sa couleur de fond recouvrait la page ouverte (contenu tout noir sur iPhone).
+      const leaf = ws.getLeaf(true);
+      await leaf.openFile(file, { active: true });
+      if (ws.setActiveLeaf) ws.setActiveLeaf(leaf, { focus: true });
+      this.syncChrome();
       return;
     }
     let side = this.sideLeaf;
@@ -2591,7 +2600,10 @@ class GrapheCoffrePlugin extends obsidian.Plugin {
     if (!body || !body.classList) return;
     const ws = this.app.workspace;
     const isMobile = (obsidian.Platform && obsidian.Platform.isMobile) || body.classList.contains("is-mobile");
-    const view = ws.getActiveViewOfType ? ws.getActiveViewOfType(GraphView) : null;
+    const active = ws.getActiveViewOfType ? ws.getActiveViewOfType(GraphView) : null;
+    // Le graphe doit aussi être réellement affiché : un onglet masqué derrière une note ne colore rien.
+    const shown = active && active.contentEl && active.contentEl.isConnected !== false && active.contentEl.clientWidth > 0;
+    const view = shown ? active : null;
     const bg = isMobile && view && view.background;
     body.classList.toggle("graphe-coffre-chrome", !!bg);
     body.classList.toggle("graphe-coffre-chrome-dark", !!(bg && bg.dark));
