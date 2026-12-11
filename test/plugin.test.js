@@ -136,7 +136,19 @@ test("collectVaultFiles : liens du contenu et des propriétés réunis, sans dou
   );
   const files = I.collectVaultFiles(app);
   assert.deepEqual(files.find((f) => f.path === "a.md").links, ["D/c.md", "b.md"]);
-  assert.deepEqual(files.find((f) => f.path === "img.png").links, [], "seules les notes ont des liens");
+  assert.deepEqual(files.find((f) => f.path === "img.png").links, [], "sans index, un fichier non Markdown n'a pas de lien");
+});
+
+test("collectVaultFiles : liens des PDF et images venus de « Index du coffre.json »", () => {
+  const app = fakeApp(["a.md", "b.md", "img.png", "doc.pdf", "Index du coffre.md"], {});
+  const fileLinks = new Map([
+    ["img.png", ["b.md", "a.md", "b.md", "img.png", "Index du coffre.md"]],
+    ["autre.png", ["a.md"]]
+  ]);
+  const files = I.collectVaultFiles(app, fileLinks);
+  assert.deepEqual(files.find((f) => f.path === "img.png").links, ["a.md", "b.md"], "triés, sans doublon, ni lui-même ni l'index");
+  assert.deepEqual(files.find((f) => f.path === "doc.pdf").links, []);
+  assert.deepEqual(files.find((f) => f.path === "a.md").links, [], "les notes gardent leurs propres liens");
 });
 
 test("chargement : vue, commande, bouton, écoute des changements", async () => {
@@ -146,7 +158,10 @@ test("chargement : vue, commande, bouton, écoute des changements", async () => 
   assert.ok(plugin.views[I.VIEW_TYPE]);
   assert.equal(plugin.commands[0].name, "Ouvrir le graphe du coffre");
   assert.equal(plugin.ribbons[0].title, "Graphe du coffre");
-  for (const ev of ["create", "delete", "rename", "resolved"]) assert.equal(app.handlers[ev].length, 1, ev);
+  for (const ev of ["delete", "rename", "resolved"]) assert.equal(app.handlers[ev].length, 1, ev);
+  // « create » : mise à jour du graphe, plus relecture de « Index du coffre.json » (0.14.0), comme « modify ».
+  assert.equal(app.handlers.create.length, 2, "create");
+  assert.equal(app.handlers.modify.length, 1, "modify");
   plugin.onunload();
 });
 

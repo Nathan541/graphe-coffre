@@ -201,13 +201,25 @@ const NeuronGraph = (function () {
   const LABEL_SCALE = 1.25;
   const LABEL_FILE_RATIO = 0.85;
   // Plancher de lisibilité : aucun nom affiché sous 10 px (7 px avant, illisible).
-  const LABEL_MIN_PX = 10;
+  // Noms 20 % plus petits que l'échelle (numéros et titres des grandes catégories exceptés),
+  // jamais sous 9 px.
+  const LABEL_SIZE_RATIO = 0.8;
+  const LABEL_MIN_PX = 9;
   // Noms sans chevauchement : écart minimal entre deux noms (px), longueur maximale d'un nom
   // avant coupure par « … » (em, nom complet au survol), hauteur d'une ligne (em).
-  const LABEL_GAP_PX = 3;
+  const LABEL_GAP_PX = 20;
   const LABEL_MAX_EM = 18;
   const LABEL_LINE_EM = 1.2;
   const LABEL_OFFSET_EM = 0.8;
+  // Noms qui se repoussent comme des balles, sans jamais disparaître (9 décembre 2026) :
+  // ressort de retour vers la place de repos, part de recouvrement corrigée par passe, passes
+  // par image, pas maximal par image (em, avec un minimum en px), éloignement maximal (lignes).
+  const LABEL_SPRING = 0.06;
+  const LABEL_PUSH = 0.5;
+  const LABEL_ITERS = 6;
+  const LABEL_STEP_EM = 0.6;
+  const LABEL_STEP_MIN_PX = 3;
+  const LABEL_MAX_DRIFT = 12;
   function labelBasePx(level, isFolder) {
     const px = (NUM_BASE_PX * NUM_TITLE_EM) / Math.pow(LABEL_SCALE, Math.min(4, level) - 1);
     return isFolder ? px : px * LABEL_FILE_RATIO;
@@ -1125,7 +1137,7 @@ void main() {
     // Placement sans chevauchement : largeur de chaque nom en em (mesurée une fois, sans reflow),
     // et dernière position retenue autour de son point (pour que les noms ne sautent pas).
     let labelWidthEm = [];
-    let labelSlot = [];
+    let labelOff = [];
     let measureCtx = null;
     let measureFamily = "";
     function textEm(text) {
@@ -1153,7 +1165,7 @@ void main() {
     function buildLabels() {
       labelsLayer.textContent = "";
       labelWidthEm = [];
-      labelSlot = [];
+      labelOff = [];
       labelEls = state.graph.nodes.map((n, i) => {
         const el = doc.createElement("div");
         const isTop = n.kind === "folder" && n.parent === 0;
@@ -2174,15 +2186,15 @@ void main() {
           px = Math.min(NUM_MAX_PX, Math.max(NUM_MIN_PX, (NUM_BASE_PX * NUM_REF_DEPTH) / c[3]));
         } else {
           const n = state.graph.nodes[i];
-          const base = labelBasePx(labelLevel(n), n.kind === "folder");
+          const base = labelBasePx(labelLevel(n), n.kind === "folder") * LABEL_SIZE_RATIO;
           const depth = groupDepth.get(n.group) || c[3];
           px = Math.max(LABEL_MIN_PX, Math.min(base * (NUM_MAX_PX / NUM_BASE_PX), (base * NUM_REF_DEPTH) / depth));
         }
         const size = `${px.toFixed(1)}px`;
         if (el.style.fontSize !== size) el.style.fontSize = size;
         el.classList.toggle("ng-selected", i === state.selected);
-        // Plus d'apparition selon le zoom : un nom retenu par labelVisible est toujours affiché,
-        // sauf s'il chevaucherait un nom plus important (voir arrangeLabels).
+        // Plus d'apparition selon le zoom : un nom retenu par labelVisible est toujours affiché.
+        // En cas de chevauchement, il est repoussé, jamais effacé (voir arrangeLabels).
         if (el.style.opacity) el.style.opacity = "";
         items.push({ i, x, y, px, isNum, rank: labelRank(i) });
       }
@@ -2200,78 +2212,111 @@ void main() {
       return (n.kind === "folder" ? 1e6 - labelLevel(n) * 1e4 : 0) + Math.min(nb, 9999);
     }
 
-    // Noms sans chevauchement. Chaque nom, du plus important au moins important, prend la première
-    // place libre autour de son point (à droite dessous comme avant, puis à droite dessus, à gauche,
-    // à mi-hauteur). S'il n'y a aucune place libre, il s'efface en fondu et réapparaît au survol ou
-    // en zoomant. La place retenue est réessayée en premier à l'image suivante, pour que les noms
-    // ne sautent pas pendant les mouvements.
+    // Noms qui se repoussent comme des balles, sans jamais disparaître (9 décembre 2026).
+    // Chaque nom a une place de repos (à droite, sous son point) et y revient par un léger ressort.
+    // À chaque image, plusieurs passes écartent les noms qui se touchent, jusqu'à LABEL_GAP_PX
+    // entre eux, surtout vers le haut et le bas (un nom est plus large que haut). Le plus important
+    // bouge le moins : numéros des grandes catégories fixes, survol et sélection presque fixes,
+    // dossiers un peu, notes le plus. Le déplacement par image est limité (glissement doux),
+    // l'éloignement au point est plafonné, et le nom d'un point visible reste dans la vue.
+    // La classe « ng-off » (nom effacé) n'est plus jamais posée.
     function arrangeLabels(items, cssW, cssH) {
-      items.sort((a, b) => b.rank - a.rank || a.i - b.i);
+      const gap = LABEL_GAP_PX;
       const boxes = [];
-      const hits = (x0, y0, x1, y1) => {
-        for (let k = 0; k < boxes.length; k++) {
-          const b = boxes[k];
-          if (x0 < b[2] && x1 > b[0] && y0 < b[3] && y1 > b[1]) return true;
-        }
-        return false;
-      };
       for (const it of items) {
         const el = labelEls[it.i];
-        const tr = (dx, dy) => `translate(${(it.x + dx).toFixed(1)}px, ${(it.y + dy).toFixed(1)}px)`;
+        if (el.classList.contains("ng-off")) el.classList.remove("ng-off");
         if (it.isNum) {
           // Numéro de premier niveau : centré sur son point (CSS), jamais déplacé ni masqué.
           const w = labelEm(it.i) * it.px;
           const h = (1 + 0.2 + NUM_TITLE_EM * LABEL_LINE_EM) * it.px;
-          boxes.push([it.x - w / 2 - LABEL_GAP_PX, it.y - h / 2 - LABEL_GAP_PX, it.x + w / 2 + LABEL_GAP_PX, it.y + h / 2 + LABEL_GAP_PX]);
-          el.style.transform = tr(0, 0);
-          el.classList.remove("ng-off");
+          el.style.transform = `translate(${it.x.toFixed(1)}px, ${it.y.toFixed(1)}px)`;
+          boxes.push({ it, x: it.x - w / 2, y: it.y - h / 2, w, h, wt: 0, num: true });
           continue;
         }
+        const n = state.graph.nodes[it.i];
         const full = it.i === state.hover || it.i === state.selected;
         el.classList.toggle("ng-full", full);
         const em = full ? labelEm(it.i) : Math.min(LABEL_MAX_EM, labelEm(it.i));
         const w = em * it.px;
         const h = LABEL_LINE_EM * it.px;
         const o = LABEL_OFFSET_EM * it.px;
-        const slots = [
-          [o, o - h * 0.35],
-          [o, -h / 2],
-          [o, -o - h * 0.65],
-          [-o - w, o - h * 0.35],
-          [-o - w, -h / 2],
-          [-o - w, -o - h * 0.65],
-          [-w / 2, o + h * 0.2],
-          [-w / 2, -o - h * 1.2],
-        ];
-        const prev = labelSlot[it.i];
-        // Un nom effacé doit trouver un peu plus de place pour revenir : évite les clignotements.
-        const pad = LABEL_GAP_PX + (el.classList.contains("ng-off") ? 4 : 0);
-        let chosen = -1;
-        for (let pass = 0; pass < 2 && chosen < 0; pass++) {
-          for (let s = -1; s < slots.length; s++) {
-            const k = s < 0 ? prev : s;
-            if (k == null || (s >= 0 && k === prev)) continue;
-            const x0 = it.x + slots[k][0];
-            const y0 = it.y + slots[k][1];
-            // Premier passage : place entièrement dans la vue ; second : n'importe quelle place libre.
-            if (pass === 0 && (x0 < 4 || y0 < 4 || x0 + w > cssW - 4 || y0 + h > cssH - 4)) continue;
-            if (hits(x0 - pad, y0 - pad, x0 + w + pad, y0 + h + pad)) continue;
-            chosen = k;
-            break;
+        const rx = it.x + o;
+        const ry = it.y + o - h * 0.35;
+        // Décalage gardé d'une image à l'autre, en em pour suivre le zoom.
+        const prev = labelOff[it.i];
+        const ox = prev ? prev[0] * it.px : 0;
+        const oy = prev ? prev[1] * it.px : 0;
+        const wt = full ? 0.08 : n.kind === "folder" ? 0.45 : 1;
+        boxes.push({ it, rx, ry, ox, oy, x: rx + ox * (1 - LABEL_SPRING), y: ry + oy * (1 - LABEL_SPRING), w, h, wt, num: false });
+      }
+      // Répulsion : balayage trié en x, seules les paires proches sont comparées.
+      for (let pass = 0; pass < LABEL_ITERS; pass++) {
+        const order = boxes.slice().sort((a, b) => a.x - b.x);
+        let moved = false;
+        for (let p = 0; p < order.length; p++) {
+          const A = order[p];
+          for (let q = p + 1; q < order.length; q++) {
+            const B = order[q];
+            if (B.x > A.x + A.w + gap) break;
+            const sum = A.wt + B.wt;
+            if (!sum) continue;
+            const ovx = Math.min(A.x + A.w, B.x + B.w) - Math.max(A.x, B.x) + gap;
+            const ovy = Math.min(A.y + A.h, B.y + B.h) - Math.max(A.y, B.y) + gap;
+            if (ovx <= 0 || ovy <= 0) continue;
+            moved = true;
+            const ka = A.wt / sum;
+            const kb = B.wt / sum;
+            // Vertical de préférence : moins de chemin, et les noms restent lisibles en colonne.
+            if (ovy <= ovx * 2) {
+              const ac = A.y + A.h / 2;
+              const bc = B.y + B.h / 2;
+              const dir = bc > ac || (bc === ac && A.it.i < B.it.i) ? 1 : -1;
+              const d = ovy * LABEL_PUSH;
+              A.y -= dir * d * ka;
+              B.y += dir * d * kb;
+            } else {
+              const ac = A.x + A.w / 2;
+              const bc = B.x + B.w / 2;
+              const dir = bc > ac || (bc === ac && A.it.i < B.it.i) ? 1 : -1;
+              const d = ovx * LABEL_PUSH;
+              A.x -= dir * d * ka;
+              B.x += dir * d * kb;
+            }
           }
         }
-        // Survol et sélection restent toujours nommés, quitte à recouvrir.
-        if (chosen < 0 && full) chosen = prev != null ? prev : 0;
-        if (chosen < 0) {
-          el.classList.add("ng-off");
-          continue;
+        if (!moved) break;
+      }
+      for (const b of boxes) {
+        if (b.num) continue;
+        const it = b.it;
+        let nx = b.x - b.rx;
+        let ny = b.y - b.ry;
+        // Glissement doux : pas limité par image.
+        const step = Math.max(LABEL_STEP_MIN_PX, LABEL_STEP_EM * it.px);
+        const sx = nx - b.ox;
+        const sy = ny - b.oy;
+        const sl = Math.hypot(sx, sy);
+        if (sl > step) {
+          nx = b.ox + (sx * step) / sl;
+          ny = b.oy + (sy * step) / sl;
         }
-        labelSlot[it.i] = chosen;
-        const dx = slots[chosen][0];
-        const dy = slots[chosen][1];
-        boxes.push([it.x + dx - LABEL_GAP_PX, it.y + dy - LABEL_GAP_PX, it.x + dx + w + LABEL_GAP_PX, it.y + dy + h + LABEL_GAP_PX]);
-        el.style.transform = tr(dx, dy);
-        el.classList.remove("ng-off");
+        // Jamais trop loin de son point.
+        const maxD = LABEL_MAX_DRIFT * b.h;
+        const dl = Math.hypot(nx, ny);
+        if (dl > maxD) {
+          nx *= maxD / dl;
+          ny *= maxD / dl;
+        }
+        // Point visible : son nom reste dans la vue.
+        if (it.x >= 0 && it.x <= cssW && it.y >= 0 && it.y <= cssH) {
+          const x0 = b.rx + nx;
+          const y0 = b.ry + ny;
+          if (b.w < cssW - 8) nx += Math.min(0, cssW - 4 - (x0 + b.w)) + Math.max(0, 4 - x0);
+          if (b.h < cssH - 8) ny += Math.min(0, cssH - 4 - (y0 + b.h)) + Math.max(0, 4 - y0);
+        }
+        labelOff[it.i] = [nx / it.px, ny / it.px];
+        labelEls[it.i].style.transform = `translate(${(b.rx + nx).toFixed(1)}px, ${(b.ry + ny).toFixed(1)}px)`;
       }
     }
 
@@ -2502,14 +2547,39 @@ const obsidian = require("obsidian");
 const VIEW_TYPE = "graphe-coffre-view";
 const EXCLUDED = new Set(["Index du coffre.md"]);
 const REFRESH_DELAY_MS = 1500;
+// Index écrit par le module « Index du coffre ». Les PDF et images décrits dans « Métadonnées des
+// fichiers.json » y ont leurs liens sortants (venus de leurs propriétés, ex. personnes).
+const INDEX_JSON = "Index du coffre.json";
+
+// Lit « Index du coffre.json » et renvoie Map(chemin du fichier → [chemins liés]) pour les
+// fichiers non Markdown. Map vide si l'index est absent ou illisible (le graphe reste utilisable).
+async function readIndexFileLinks(app) {
+  const out = new Map();
+  const file = app.vault.getAbstractFileByPath(INDEX_JSON);
+  if (!(file instanceof obsidian.TFile)) return out;
+  try {
+    const data = JSON.parse(await app.vault.cachedRead(file));
+    for (const f of (data && data.autres_fichiers) || []) {
+      if (!f || !f.chemin || !Array.isArray(f.liens_sortants) || !f.liens_sortants.length) continue;
+      out.set(f.chemin, f.liens_sortants.filter((p) => typeof p === "string"));
+    }
+  } catch (err) {
+    console.warn("[Graphe du coffre] Lecture de l'index impossible :", err);
+  }
+  return out;
+}
 
 // Liens d'une note : ceux du contenu de la page et ceux de ses propriétés (en-tête YAML).
-function noteLinks(app, file) {
-  if (file.extension !== "md") return [];
+// Liens d'un autre fichier (PDF, image…) : ceux que lui donne « Index du coffre.json ».
+function noteLinks(app, file, fileLinks) {
   const out = new Set();
   const add = (path) => {
     if (path && path !== file.path && !EXCLUDED.has(path)) out.add(path);
   };
+  if (file.extension !== "md") {
+    for (const path of (fileLinks && fileLinks.get(file.path)) || []) add(path);
+    return Array.from(out);
+  }
   // Liens résolus par Obsidian (contenu et, selon la version, propriétés).
   const resolved = (app.metadataCache.resolvedLinks || {})[file.path] || {};
   for (const path of Object.keys(resolved)) add(path);
@@ -2524,11 +2594,11 @@ function noteLinks(app, file) {
 }
 
 // Fichiers du coffre et leurs liens, au format attendu par NeuronGraph.buildGraphFromFiles.
-function collectVaultFiles(app) {
+function collectVaultFiles(app, fileLinks) {
   const files = [];
   for (const file of app.vault.getFiles()) {
     if (EXCLUDED.has(file.path)) continue;
-    const links = noteLinks(app, file);
+    const links = noteLinks(app, file, fileLinks);
     links.sort();
     files.push({ path: file.path, links, kind: file.extension === "md" ? "note" : "file" });
   }
@@ -2593,7 +2663,7 @@ class GraphView extends obsidian.ItemView {
   }
   render() {
     const app = this.app;
-    const files = collectVaultFiles(app);
+    const files = collectVaultFiles(app, this.plugin.fileLinks);
     const sig = signature(files);
     if (this.graph && sig === this.lastSignature) return;
     this.lastSignature = sig;
@@ -2624,6 +2694,7 @@ class GrapheCoffrePlugin extends obsidian.Plugin {
     this.timer = null;
     this.sideLeaf = null;
     this.saveTimer = null;
+    this.fileLinks = new Map();
     const stored = await this.loadData();
     this.settings = NeuronGraph.sanitizeSettings(stored && stored.settings);
     this.registerView(VIEW_TYPE, (leaf) => new GraphView(leaf, this));
@@ -2640,6 +2711,13 @@ class GrapheCoffrePlugin extends obsidian.Plugin {
       this.registerEvent(this.app.vault.on("delete", refresh));
       this.registerEvent(this.app.vault.on("rename", refresh));
       this.registerEvent(this.app.metadataCache.on("resolved", refresh));
+      // Liens des PDF et images : relus dans « Index du coffre.json » à chaque mise à jour de l'index.
+      const onIndex = (f) => {
+        if (f && f.path === INDEX_JSON) this.loadFileLinks();
+      };
+      this.registerEvent(this.app.vault.on("modify", onIndex));
+      this.registerEvent(this.app.vault.on("create", onIndex));
+      this.loadFileLinks();
       // Vérifié tout de suite puis une fois l'affichage posé (l'onglet change avant d'être dessiné).
       const chrome = () => {
         this.syncChrome();
@@ -2880,6 +2958,15 @@ class GrapheCoffrePlugin extends obsidian.Plugin {
       this.saveTimer = null;
       this.saveData({ settings: this.settings });
     }, 600);
+  }
+
+  // Relit les liens des fichiers non Markdown dans l'index, puis redessine le graphe s'ils ont changé.
+  async loadFileLinks() {
+    const next = await readIndexFileLinks(this.app);
+    const key = (m) => Array.from(m.entries()).map(([p, l]) => `${p}>${l.join("|")}`).sort().join("\n");
+    if (key(next) === key(this.fileLinks || new Map())) return;
+    this.fileLinks = next;
+    this.scheduleRefresh();
   }
 
   scheduleRefresh() {
