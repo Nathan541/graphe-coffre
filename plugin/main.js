@@ -97,6 +97,9 @@ const NeuronGraph = (function () {
     curvature: 0.15,
     wave: 0.15,
     linkOpacity: 0.1,
+    // Liaisons entre pages et fichiers (propriétés, liens, PDF et images) : visibles dans la vue
+    // d'ensemble, plus claires que les liens d'arborescence (11 décembre 2026).
+    pageLinks: 0.8,
     nodeSize: 0.4,
     spacing: 0.9,
     // Répulsion hiérarchique (0 à 1, 0 = forme compacte) : écarte chaque élément de son dossier
@@ -126,7 +129,8 @@ const NeuronGraph = (function () {
       items: [
         { key: "curvature", label: "Courbure", type: "slider", min: 0, max: 1, step: 0.05 },
         { key: "wave", label: "Ondulation", type: "slider", min: 0, max: 1, step: 0.05 },
-        { key: "linkOpacity", label: "Opacité", type: "slider", min: 0.1, max: 1, step: 0.05 }
+        { key: "linkOpacity", label: "Opacité", type: "slider", min: 0.1, max: 1, step: 0.05 },
+        { key: "pageLinks", label: "Liaisons entre pages", type: "slider", min: 0, max: 1, step: 0.05 }
       ]
     },
     {
@@ -933,18 +937,23 @@ void main() {
       const lines = [];
       const hiKeys = [];
       const opacity = S.linkOpacity / 0.6;
+      // Liaisons entre pages et fichiers : couleur éclaircie vers celle du texte, opacité propre
+      // (réglage « Liaisons entre pages »), pour ressortir parmi les liens d'arborescence dans la
+      // vue d'ensemble, sans devoir cliquer sur un fichier.
+      const lighten = (c) => c.map((x, j) => x + (state.theme.text[j] - x) * 0.45);
       g.edges.forEach((e, k) => {
         const isLink = e.kind === "link";
         const target = g.nodes[e.target];
+        if (isLink && S.pageLinks <= 0) return;
         pushCurve(lines, hiKeys, posOf(e.source), posOf(e.target), {
           rnd,
           bend: (isLink ? 0.28 : 0.18) * S.curvature * 1.2,
           sCurve: isLink ? 1.0 : 0.6,
           wiggle: isLink ? 0.035 : 0.045,
           segments: isLink ? 28 : 18,
-          colorA: colors[e.source],
-          colorB: colors[e.target],
-          alpha: Math.min(1, (isLink ? 0.7 : target.kind === "folder" ? 0.5 : 0.34) * opacity),
+          colorA: isLink ? lighten(colors[e.source]) : colors[e.source],
+          colorB: isLink ? lighten(colors[e.target]) : colors[e.target],
+          alpha: isLink ? S.pageLinks : Math.min(1, (target.kind === "folder" ? 0.5 : 0.34) * opacity),
           tail: false,
           hiKey: k
         });
@@ -1014,7 +1023,7 @@ void main() {
       state.settings = next;
       const changed = (k) => prev[k] !== next[k];
       if (changed("spacing") || changed("hierarchy")) state.needsLayout = true;
-      if (["background", "darken", "curvature", "linkOpacity", "nodeSize", "dust", "sphere", "sphereGap"].some(changed)) state.needsGeometry = true;
+      if (["background", "darken", "curvature", "linkOpacity", "pageLinks", "nodeSize", "dust", "sphere", "sphereGap"].some(changed)) state.needsGeometry = true;
       if (changed("legend")) paintLegend();
       if (!silent && opts.onSettingsChange) opts.onSettingsChange(Object.assign({}, next));
     }
