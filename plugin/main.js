@@ -2556,19 +2556,19 @@ const obsidian = require("obsidian");
 const VIEW_TYPE = "graphe-coffre-view";
 const EXCLUDED = new Set(["Index du coffre.md"]);
 const REFRESH_DELAY_MS = 1500;
-// Index écrit par le module « Index du coffre ». Les PDF et images décrits dans « Métadonnées des
-// fichiers.json » y ont leurs liens sortants (venus de leurs propriétés, ex. personnes).
+// Index écrit par le module « Index du coffre ». Les notes, les PDF et les images décrits dans
+// « Métadonnées des fichiers.json » y ont leurs liens sortants (venus de leurs propriétés, ex. personnes).
 const INDEX_JSON = "Index du coffre.json";
 
-// Lit « Index du coffre.json » et renvoie Map(chemin du fichier → [chemins liés]) pour les
-// fichiers non Markdown. Map vide si l'index est absent ou illisible (le graphe reste utilisable).
+// Lit « Index du coffre.json » et renvoie Map(chemin du fichier → [chemins liés]) pour les notes et
+// les autres fichiers. Map vide si l'index est absent ou illisible (le graphe reste utilisable).
 async function readIndexFileLinks(app) {
   const out = new Map();
   const file = app.vault.getAbstractFileByPath(INDEX_JSON);
   if (!(file instanceof obsidian.TFile)) return out;
   try {
     const data = JSON.parse(await app.vault.cachedRead(file));
-    for (const f of (data && data.autres_fichiers) || []) {
+    for (const f of ((data && data.autres_fichiers) || []).concat((data && data.notes) || [])) {
       if (!f || !f.chemin || !Array.isArray(f.liens_sortants) || !f.liens_sortants.length) continue;
       out.set(f.chemin, f.liens_sortants.filter((p) => typeof p === "string"));
     }
@@ -2578,17 +2578,16 @@ async function readIndexFileLinks(app) {
   return out;
 }
 
-// Liens d'une note : ceux du contenu de la page et ceux de ses propriétés (en-tête YAML).
+// Liens d'une note : ceux du contenu de la page et ceux de ses propriétés, lues dans « Index du coffre.json »
+// (propriétés gardées dans le JSON) ou dans l'en-tête YAML s'il existe encore.
 // Liens d'un autre fichier (PDF, image…) : ceux que lui donne « Index du coffre.json ».
 function noteLinks(app, file, fileLinks) {
   const out = new Set();
   const add = (path) => {
     if (path && path !== file.path && !EXCLUDED.has(path)) out.add(path);
   };
-  if (file.extension !== "md") {
-    for (const path of (fileLinks && fileLinks.get(file.path)) || []) add(path);
-    return Array.from(out);
-  }
+  for (const path of (fileLinks && fileLinks.get(file.path)) || []) add(path);
+  if (file.extension !== "md") return Array.from(out);
   // Liens résolus par Obsidian (contenu et, selon la version, propriétés).
   const resolved = (app.metadataCache.resolvedLinks || {})[file.path] || {};
   for (const path of Object.keys(resolved)) add(path);
@@ -2720,7 +2719,7 @@ class GrapheCoffrePlugin extends obsidian.Plugin {
       this.registerEvent(this.app.vault.on("delete", refresh));
       this.registerEvent(this.app.vault.on("rename", refresh));
       this.registerEvent(this.app.metadataCache.on("resolved", refresh));
-      // Liens des PDF et images : relus dans « Index du coffre.json » à chaque mise à jour de l'index.
+      // Liens des propriétés (notes, PDF, images) : relus dans « Index du coffre.json » à chaque mise à jour de l'index.
       const onIndex = (f) => {
         if (f && f.path === INDEX_JSON) this.loadFileLinks();
       };
@@ -2969,7 +2968,7 @@ class GrapheCoffrePlugin extends obsidian.Plugin {
     }, 600);
   }
 
-  // Relit les liens des fichiers non Markdown dans l'index, puis redessine le graphe s'ils ont changé.
+  // Relit les liens des notes et des autres fichiers dans l'index, puis redessine le graphe s'ils ont changé.
   async loadFileLinks() {
     const next = await readIndexFileLinks(this.app);
     const key = (m) => Array.from(m.entries()).map(([p, l]) => `${p}>${l.join("|")}`).sort().join("\n");
