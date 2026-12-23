@@ -370,6 +370,34 @@ test("dossiers vides : un point chacun, rattaché à son dossier parent", () => 
   assert.equal(g.nodes.filter((n) => n.kind === "note").length, 1);
 });
 
+test("archives : masquées ou affichées selon « Index du coffre », et suivies dès qu'elles changent", async () => {
+  const app = fakeApp(["P/A/vieux.md", "P/B/a.md", "P/B/b.md", "c.md"], { "c.md": { "P/A/vieux.md": 1, "P/B/a.md": 1 } });
+  const dirs = { "P": ["P/A", "P/B"], "P/A": ["P/A/vieux.md"], "P/B": ["P/B/a.md", "P/B/b.md"] };
+  app.vault.getAllLoadedFiles = () => Object.keys(dirs).map((path) => ({ path, children: dirs[path].map((p) => ({ path: p })) }));
+  const paths = () => I.collectVaultFiles(app).map((f) => f.path);
+  assert.equal(paths().length, 4, "sans le module d'index, tout est affiché");
+  const state = { affichees: false, archived: ["P/A", "P/A/vieux.md", "P/B/a.md", "P/B/b.md"] };
+  const api = {
+    get affichees() {
+      return state.affichees;
+    },
+    estMasque: (p) => !state.affichees && state.archived.includes(p),
+    afficher: (on) => (state.affichees = on === undefined ? !state.affichees : on)
+  };
+  app.plugins = { plugins: { "index-coffre": { api: { archives: api } } } };
+  assert.deepEqual(paths(), ["P/B", "c.md"], "un dossier actif dont tout le contenu est masqué garde son point");
+  const plugin = new Plugin_(app);
+  await plugin.onload();
+  let drawn = 0;
+  const view = plugin.views[I.VIEW_TYPE]({ app });
+  Object.assign(view, { stage: {}, render: () => drawn++ });
+  app.workspace.getLeavesOfType = () => [{ view }];
+  app.handlers["index-coffre:archives"].forEach((cb) => cb());
+  assert.equal(drawn, 1);
+  api.afficher();
+  assert.equal(paths().length, 4);
+});
+
 test("graphe → explorateur : le dossier touché est révélé et déplié", () => {
   const app = fakeApp(["P/A/x.md"], {});
   const plugin = new Plugin_(app);

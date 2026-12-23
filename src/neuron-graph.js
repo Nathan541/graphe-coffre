@@ -801,7 +801,7 @@ void main() {
   let instanceCount = 0;
   function createNeuronGraph(container, graph, options) {
     const uid = `ng${++instanceCount}`;
-    const opts = Object.assign({ seed: 1, onOpen: null, onSelect: null, onFolder: null, onBackground: null, onSettingsChange: null, title: "", subtitle: "", settings: null }, options || {});
+    const opts = Object.assign({ seed: 1, onOpen: null, onSelect: null, onFolder: null, onBackground: null, onSettingsChange: null, onArchives: null, archivesShown: null, title: "", subtitle: "", settings: null }, options || {});
     const doc = container.ownerDocument || document;
     const win = doc.defaultView || window;
     container.classList.add("ng-root");
@@ -1345,7 +1345,27 @@ void main() {
       settingsBtn.setAttribute("aria-expanded", state.panelOpen ? "true" : "false");
       settingsBtn.addEventListener("click", () => toggleSettings());
       state.settingsBtn = settingsBtn;
-      controls.append(dimBtn, motionBtn, settingsBtn);
+      // Archives du coffre : bouton présent seulement si l'hôte sait les masquer (archivesShown vrai ou faux).
+      const archivesBtn = doc.createElement("button");
+      archivesBtn.className = "ng-archives";
+      archivesBtn.addEventListener("click", () => {
+        if (opts.onArchives) opts.onArchives();
+      });
+      state.syncArchives = () => {
+        const known = typeof opts.archivesShown === "boolean";
+        archivesBtn.style.display = known ? "" : "none";
+        // Vue étroite : seul « Archives » reste écrit, et le bouton est marqué quand elles sont affichées.
+        const verb = doc.createElement("span");
+        verb.className = "ng-archives-verb";
+        verb.textContent = opts.archivesShown ? "Masquer les " : "Afficher les ";
+        const word = doc.createElement("span");
+        word.textContent = "archives";
+        archivesBtn.replaceChildren(verb, word);
+        archivesBtn.setAttribute("aria-label", `${verb.textContent}archives`);
+        archivesBtn.classList.toggle("ng-on", !!opts.archivesShown);
+      };
+      state.syncArchives();
+      controls.append(archivesBtn, dimBtn, motionBtn, settingsBtn);
       const card = doc.createElement("div");
       card.className = "ng-card";
       const folderTitle = doc.createElement("div");
@@ -1461,6 +1481,11 @@ void main() {
       state.flatGoal = state.flatGoal ? 0 : 1;
       if (state.syncButtons) state.syncButtons();
       poke();
+    }
+    // true ou false : archives affichées ou masquées. null : l'hôte ne gère pas d'archives, pas de bouton.
+    function setArchives(shown) {
+      opts.archivesShown = shown;
+      if (state.syncArchives) state.syncArchives();
     }
     function toggleMotion() {
       state.motionGoal = state.motionGoal ? 0 : 1;
@@ -2342,6 +2367,7 @@ void main() {
       toggleFlat,
       toggleMotion,
       toggleSettings,
+      setArchives,
       isFlat: () => !!state.flatGoal,
       isMoving: () => !!state.motionGoal,
       isSettingsOpen: () => !!state.panelOpen,
@@ -2418,7 +2444,12 @@ void main() {
 .ng-dimswitch button.ng-on { color: var(--text-normal, #dadada); background: var(--interactive-normal, #363636); }
 .is-mobile .ng-root .ng-dimswitch, .ng-root.ng-mobile .ng-dimswitch { display: flex; }
 .is-mobile .ng-root .ng-head, .ng-root.ng-mobile .ng-head { right: 120px; }
-.ng-narrow .ng-controls { top: 66px; left: 20px; right: auto; }
+.ng-narrow .ng-controls { top: 66px; left: 20px; right: 12px; flex-wrap: wrap; }
+.ng-archives span { white-space: pre; }
+.ng-narrow .ng-archives .ng-archives-verb { display: none; }
+.ng-narrow .ng-archives span:last-child { display: inline-block; }
+.ng-narrow .ng-archives span:last-child::first-letter { text-transform: uppercase; }
+.ng-controls button.ng-archives.ng-on { border-color: var(--text-muted, #a3a3a3); }
 .ng-narrow .ng-card { left: 16px; right: 16px; max-width: none; }
 .ng-folder-title { position: absolute; right: 20px; top: 54px; max-width: 45%; display: flex; justify-content: flex-end; }
 .ng-narrow .ng-folder-title { top: 104px; }

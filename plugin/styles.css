@@ -44,7 +44,12 @@
 .ng-dimswitch button.ng-on { color: var(--text-normal, #dadada); background: var(--interactive-normal, #363636); }
 .is-mobile .ng-root .ng-dimswitch, .ng-root.ng-mobile .ng-dimswitch { display: flex; }
 .is-mobile .ng-root .ng-head, .ng-root.ng-mobile .ng-head { right: 120px; }
-.ng-narrow .ng-controls { top: 66px; left: 20px; right: auto; }
+.ng-narrow .ng-controls { top: 66px; left: 20px; right: 12px; flex-wrap: wrap; }
+.ng-archives span { white-space: pre; }
+.ng-narrow .ng-archives .ng-archives-verb { display: none; }
+.ng-narrow .ng-archives span:last-child { display: inline-block; }
+.ng-narrow .ng-archives span:last-child::first-letter { text-transform: uppercase; }
+.ng-controls button.ng-archives.ng-on { border-color: var(--text-muted, #a3a3a3); }
 .ng-narrow .ng-card { left: 16px; right: 16px; max-width: none; }
 .ng-folder-title { position: absolute; right: 20px; top: 54px; max-width: 45%; display: flex; justify-content: flex-end; }
 .ng-narrow .ng-folder-title { top: 104px; }

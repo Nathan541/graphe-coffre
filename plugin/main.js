@@ -805,7 +805,7 @@ void main() {
   let instanceCount = 0;
   function createNeuronGraph(container, graph, options) {
     const uid = `ng${++instanceCount}`;
-    const opts = Object.assign({ seed: 1, onOpen: null, onSelect: null, onFolder: null, onBackground: null, onSettingsChange: null, title: "", subtitle: "", settings: null }, options || {});
+    const opts = Object.assign({ seed: 1, onOpen: null, onSelect: null, onFolder: null, onBackground: null, onSettingsChange: null, onArchives: null, archivesShown: null, title: "", subtitle: "", settings: null }, options || {});
     const doc = container.ownerDocument || document;
     const win = doc.defaultView || window;
     container.classList.add("ng-root");
@@ -1349,7 +1349,27 @@ void main() {
       settingsBtn.setAttribute("aria-expanded", state.panelOpen ? "true" : "false");
       settingsBtn.addEventListener("click", () => toggleSettings());
       state.settingsBtn = settingsBtn;
-      controls.append(dimBtn, motionBtn, settingsBtn);
+      // Archives du coffre : bouton présent seulement si l'hôte sait les masquer (archivesShown vrai ou faux).
+      const archivesBtn = doc.createElement("button");
+      archivesBtn.className = "ng-archives";
+      archivesBtn.addEventListener("click", () => {
+        if (opts.onArchives) opts.onArchives();
+      });
+      state.syncArchives = () => {
+        const known = typeof opts.archivesShown === "boolean";
+        archivesBtn.style.display = known ? "" : "none";
+        // Vue étroite : seul « Archives » reste écrit, et le bouton est marqué quand elles sont affichées.
+        const verb = doc.createElement("span");
+        verb.className = "ng-archives-verb";
+        verb.textContent = opts.archivesShown ? "Masquer les " : "Afficher les ";
+        const word = doc.createElement("span");
+        word.textContent = "archives";
+        archivesBtn.replaceChildren(verb, word);
+        archivesBtn.setAttribute("aria-label", `${verb.textContent}archives`);
+        archivesBtn.classList.toggle("ng-on", !!opts.archivesShown);
+      };
+      state.syncArchives();
+      controls.append(archivesBtn, dimBtn, motionBtn, settingsBtn);
       const card = doc.createElement("div");
       card.className = "ng-card";
       const folderTitle = doc.createElement("div");
@@ -1465,6 +1485,11 @@ void main() {
       state.flatGoal = state.flatGoal ? 0 : 1;
       if (state.syncButtons) state.syncButtons();
       poke();
+    }
+    // true ou false : archives affichées ou masquées. null : l'hôte ne gère pas d'archives, pas de bouton.
+    function setArchives(shown) {
+      opts.archivesShown = shown;
+      if (state.syncArchives) state.syncArchives();
     }
     function toggleMotion() {
       state.motionGoal = state.motionGoal ? 0 : 1;
@@ -2346,6 +2371,7 @@ void main() {
       toggleFlat,
       toggleMotion,
       toggleSettings,
+      setArchives,
       isFlat: () => !!state.flatGoal,
       isMoving: () => !!state.motionGoal,
       isSettingsOpen: () => !!state.panelOpen,
@@ -2422,7 +2448,12 @@ void main() {
 .ng-dimswitch button.ng-on { color: var(--text-normal, #dadada); background: var(--interactive-normal, #363636); }
 .is-mobile .ng-root .ng-dimswitch, .ng-root.ng-mobile .ng-dimswitch { display: flex; }
 .is-mobile .ng-root .ng-head, .ng-root.ng-mobile .ng-head { right: 120px; }
-.ng-narrow .ng-controls { top: 66px; left: 20px; right: auto; }
+.ng-narrow .ng-controls { top: 66px; left: 20px; right: 12px; flex-wrap: wrap; }
+.ng-archives span { white-space: pre; }
+.ng-narrow .ng-archives .ng-archives-verb { display: none; }
+.ng-narrow .ng-archives span:last-child { display: inline-block; }
+.ng-narrow .ng-archives span:last-child::first-letter { text-transform: uppercase; }
+.ng-controls button.ng-archives.ng-on { border-color: var(--text-muted, #a3a3a3); }
 .ng-narrow .ng-card { left: 16px; right: 16px; max-width: none; }
 .ng-folder-title { position: absolute; right: 20px; top: 54px; max-width: 45%; display: flex; justify-content: flex-end; }
 .ng-narrow .ng-folder-title { top: 104px; }
@@ -2560,6 +2591,14 @@ const REFRESH_DELAY_MS = 1500;
 // « Métadonnées des fichiers.json » y ont leurs liens sortants (venus de leurs propriétés, ex. personnes).
 const INDEX_JSON = "Index du coffre.json";
 
+// Archives (propriété « état » = « Archivé ») : le module « Index du coffre » 0.19.0 ou plus sait lesquelles
+// sont masquées. Sans lui, le graphe montre tout et n'a pas de bouton.
+const ARCHIVES_EVENT = "index-coffre:archives";
+function archivesApi(app) {
+  const p = app.plugins && app.plugins.plugins && app.plugins.plugins["index-coffre"];
+  return (p && p.api && p.api.archives) || null;
+}
+
 // Lit « Index du coffre.json » et renvoie Map(chemin du fichier → [chemins liés]) pour les notes et
 // les autres fichiers. Map vide si l'index est absent ou illisible (le graphe reste utilisable).
 async function readIndexFileLinks(app) {
@@ -2604,17 +2643,21 @@ function noteLinks(app, file, fileLinks) {
 // Fichiers du coffre et leurs liens, au format attendu par NeuronGraph.buildGraphFromFiles.
 function collectVaultFiles(app, fileLinks) {
   const files = [];
+  const archives = archivesApi(app);
+  const hidden = (path) => !!archives && archives.estMasque(path);
   for (const file of app.vault.getFiles()) {
-    if (EXCLUDED.has(file.path)) continue;
+    if (EXCLUDED.has(file.path) || hidden(file.path)) continue;
     const links = noteLinks(app, file, fileLinks);
     links.sort();
     files.push({ path: file.path, links, kind: file.extension === "md" ? "note" : "file" });
   }
-  // Dossiers vides : sans fichier, ils n'apparaîtraient pas ; on les ajoute pour qu'ils aient leur point.
+  // Dossiers vides, ou dont tout le contenu est masqué : sans fichier, ils n'apparaîtraient pas ; on les ajoute
+  // pour qu'ils aient leur point.
   const all = app.vault.getAllLoadedFiles ? app.vault.getAllLoadedFiles() : [];
   for (const f of all) {
     if (!f || !Array.isArray(f.children) || !f.path || f.path === "/") continue;
-    if (f.children.length === 0) files.push({ path: f.path, links: [], kind: "folder" });
+    if (hidden(f.path)) continue;
+    if (f.children.every((c) => hidden(c.path))) files.push({ path: f.path, links: [], kind: "folder" });
   }
   files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   return files;
@@ -2660,6 +2703,8 @@ class GraphView extends obsidian.ItemView {
     if (!g) return;
     menu.addItem((item) => item.setTitle(g.isFlat() ? "Passer en 3D" : "Passer en 2D").setIcon(g.isFlat() ? "box" : "square").onClick(() => g.toggleFlat()));
     menu.addItem((item) => item.setTitle(g.isMoving() ? "Figer" : "Animer").setIcon(g.isMoving() ? "pause" : "play").onClick(() => g.toggleMotion()));
+    const archives = archivesApi(this.app);
+    if (archives) menu.addItem((item) => item.setTitle(archives.affichees ? "Masquer les archives" : "Afficher les archives").setIcon("archive").onClick(() => archives.afficher()));
     menu.addItem((item) => item.setTitle("Réglages du graphe").setIcon("settings").onClick(() => g.toggleSettings(true)));
   }
   onEscape() {
@@ -2671,6 +2716,9 @@ class GraphView extends obsidian.ItemView {
   }
   render() {
     const app = this.app;
+    const archives = archivesApi(app);
+    const shown = archives ? archives.affichees : null;
+    if (this.graph && this.graph.setArchives) this.graph.setArchives(shown);
     const files = collectVaultFiles(app, this.plugin.fileLinks);
     const sig = signature(files);
     if (this.graph && sig === this.lastSignature) return;
@@ -2689,6 +2737,11 @@ class GraphView extends obsidian.ItemView {
       onOpen: (node) => this.plugin.openBeside(node.path, this.leaf),
       onSelect: (node) => this.plugin.openBeside(node.path, this.leaf),
       onFolder: (node) => this.plugin.revealFolder(node.path),
+      archivesShown: shown,
+      onArchives: () => {
+        const api = archivesApi(app);
+        if (api) api.afficher();
+      },
       onBackground: (bg) => {
         this.background = bg;
         this.plugin.syncChrome();
@@ -2726,6 +2779,8 @@ class GrapheCoffrePlugin extends obsidian.Plugin {
       this.registerEvent(this.app.vault.on("modify", onIndex));
       this.registerEvent(this.app.vault.on("create", onIndex));
       this.loadFileLinks();
+      // Archives affichées, masquées ou changées : le graphe suit tout de suite.
+      this.registerEvent(this.app.workspace.on(ARCHIVES_EVENT, () => this.renderViews()));
       // Vérifié tout de suite puis une fois l'affichage posé (l'onglet change avant d'être dessiné).
       const chrome = () => {
         this.syncChrome();
@@ -2792,6 +2847,9 @@ class GrapheCoffrePlugin extends obsidian.Plugin {
   // page, page à côté). Mobile : le graphe passe au premier plan, centré sur la page, sans rouvrir
   // la page dans un nouvel onglet qui le recouvrirait.
   async openInGraph(path) {
+    // Page archivée et masquée : les archives s'affichent, sinon elle n'aurait pas de point dans le graphe.
+    const archives = archivesApi(this.app);
+    if (archives && archives.estMasque(path)) archives.afficher(true);
     const isMobile = obsidian.Platform && obsidian.Platform.isMobile;
     if (!isMobile) return this.showFile(path);
     const leaf = await this.activateView();
@@ -2981,10 +3039,13 @@ class GrapheCoffrePlugin extends obsidian.Plugin {
     if (this.timer !== null) window.clearTimeout(this.timer);
     this.timer = window.setTimeout(() => {
       this.timer = null;
-      for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE)) {
-        if (leaf.view instanceof GraphView) leaf.view.render();
-      }
+      this.renderViews();
     }, REFRESH_DELAY_MS);
+  }
+  renderViews() {
+    for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE)) {
+      if (leaf.view instanceof GraphView && leaf.view.stage) leaf.view.render();
+    }
   }
 
   async activateView() {

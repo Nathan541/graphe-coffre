@@ -11,6 +11,14 @@ const REFRESH_DELAY_MS = 1500;
 // « Métadonnées des fichiers.json » y ont leurs liens sortants (venus de leurs propriétés, ex. personnes).
 const INDEX_JSON = "Index du coffre.json";
 
+// Archives (propriété « état » = « Archivé ») : le module « Index du coffre » 0.19.0 ou plus sait lesquelles
+// sont masquées. Sans lui, le graphe montre tout et n'a pas de bouton.
+const ARCHIVES_EVENT = "index-coffre:archives";
+function archivesApi(app) {
+  const p = app.plugins && app.plugins.plugins && app.plugins.plugins["index-coffre"];
+  return (p && p.api && p.api.archives) || null;
+}
+
 // Lit « Index du coffre.json » et renvoie Map(chemin du fichier → [chemins liés]) pour les notes et
 // les autres fichiers. Map vide si l'index est absent ou illisible (le graphe reste utilisable).
 async function readIndexFileLinks(app) {
@@ -55,17 +63,21 @@ function noteLinks(app, file, fileLinks) {
 // Fichiers du coffre et leurs liens, au format attendu par NeuronGraph.buildGraphFromFiles.
 function collectVaultFiles(app, fileLinks) {
   const files = [];
+  const archives = archivesApi(app);
+  const hidden = (path) => !!archives && archives.estMasque(path);
   for (const file of app.vault.getFiles()) {
-    if (EXCLUDED.has(file.path)) continue;
+    if (EXCLUDED.has(file.path) || hidden(file.path)) continue;
     const links = noteLinks(app, file, fileLinks);
     links.sort();
     files.push({ path: file.path, links, kind: file.extension === "md" ? "note" : "file" });
   }
-  // Dossiers vides : sans fichier, ils n'apparaîtraient pas ; on les ajoute pour qu'ils aient leur point.
+  // Dossiers vides, ou dont tout le contenu est masqué : sans fichier, ils n'apparaîtraient pas ; on les ajoute
+  // pour qu'ils aient leur point.
   const all = app.vault.getAllLoadedFiles ? app.vault.getAllLoadedFiles() : [];
   for (const f of all) {
     if (!f || !Array.isArray(f.children) || !f.path || f.path === "/") continue;
-    if (f.children.length === 0) files.push({ path: f.path, links: [], kind: "folder" });
+    if (hidden(f.path)) continue;
+    if (f.children.every((c) => hidden(c.path))) files.push({ path: f.path, links: [], kind: "folder" });
   }
   files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   return files;
@@ -111,6 +123,8 @@ class GraphView extends obsidian.ItemView {
     if (!g) return;
     menu.addItem((item) => item.setTitle(g.isFlat() ? "Passer en 3D" : "Passer en 2D").setIcon(g.isFlat() ? "box" : "square").onClick(() => g.toggleFlat()));
     menu.addItem((item) => item.setTitle(g.isMoving() ? "Figer" : "Animer").setIcon(g.isMoving() ? "pause" : "play").onClick(() => g.toggleMotion()));
+    const archives = archivesApi(this.app);
+    if (archives) menu.addItem((item) => item.setTitle(archives.affichees ? "Masquer les archives" : "Afficher les archives").setIcon("archive").onClick(() => archives.afficher()));
     menu.addItem((item) => item.setTitle("Réglages du graphe").setIcon("settings").onClick(() => g.toggleSettings(true)));
   }
   onEscape() {
@@ -122,6 +136,9 @@ class GraphView extends obsidian.ItemView {
   }
   render() {
     const app = this.app;
+    const archives = archivesApi(app);
+    const shown = archives ? archives.affichees : null;
+    if (this.graph && this.graph.setArchives) this.graph.setArchives(shown);
     const files = collectVaultFiles(app, this.plugin.fileLinks);
     const sig = signature(files);
     if (this.graph && sig === this.lastSignature) return;
@@ -140,6 +157,11 @@ class GraphView extends obsidian.ItemView {
       onOpen: (node) => this.plugin.openBeside(node.path, this.leaf),
       onSelect: (node) => this.plugin.openBeside(node.path, this.leaf),
       onFolder: (node) => this.plugin.revealFolder(node.path),
+      archivesShown: shown,
+      onArchives: () => {
+        const api = archivesApi(app);
+        if (api) api.afficher();
+      },
       onBackground: (bg) => {
         this.background = bg;
         this.plugin.syncChrome();
@@ -177,6 +199,8 @@ class GrapheCoffrePlugin extends obsidian.Plugin {
       this.registerEvent(this.app.vault.on("modify", onIndex));
       this.registerEvent(this.app.vault.on("create", onIndex));
       this.loadFileLinks();
+      // Archives affichées, masquées ou changées : le graphe suit tout de suite.
+      this.registerEvent(this.app.workspace.on(ARCHIVES_EVENT, () => this.renderViews()));
       // Vérifié tout de suite puis une fois l'affichage posé (l'onglet change avant d'être dessiné).
       const chrome = () => {
         this.syncChrome();
@@ -243,6 +267,9 @@ class GrapheCoffrePlugin extends obsidian.Plugin {
   // page, page à côté). Mobile : le graphe passe au premier plan, centré sur la page, sans rouvrir
   // la page dans un nouvel onglet qui le recouvrirait.
   async openInGraph(path) {
+    // Page archivée et masquée : les archives s'affichent, sinon elle n'aurait pas de point dans le graphe.
+    const archives = archivesApi(this.app);
+    if (archives && archives.estMasque(path)) archives.afficher(true);
     const isMobile = obsidian.Platform && obsidian.Platform.isMobile;
     if (!isMobile) return this.showFile(path);
     const leaf = await this.activateView();
@@ -432,10 +459,13 @@ class GrapheCoffrePlugin extends obsidian.Plugin {
     if (this.timer !== null) window.clearTimeout(this.timer);
     this.timer = window.setTimeout(() => {
       this.timer = null;
-      for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE)) {
-        if (leaf.view instanceof GraphView) leaf.view.render();
-      }
+      this.renderViews();
     }, REFRESH_DELAY_MS);
+  }
+  renderViews() {
+    for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE)) {
+      if (leaf.view instanceof GraphView && leaf.view.stage) leaf.view.render();
+    }
   }
 
   async activateView() {
