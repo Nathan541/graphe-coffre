@@ -98,6 +98,7 @@
     pageLinks: 0.4,
     // Petites lumières blanches qui vont d'une page à celle qu'elle cite (celle qui a le rétrolien).
     lights: 0.8,
+    lightSize: 1,
     nodeSize: 0.4,
     spacing: 0.9,
     // Répulsion hiérarchique (0 à 1, 0 = forme compacte) : écarte chaque élément de son dossier
@@ -131,7 +132,8 @@
         { key: "wave", label: "Ondulation", type: "slider", min: 0, max: 1, step: 0.05 },
         { key: "linkOpacity", label: "Opacité", type: "slider", min: 0.1, max: 1, step: 0.05 },
         { key: "pageLinks", label: "Liaisons entre pages", type: "slider", min: 0, max: 1, step: 0.05 },
-        { key: "lights", label: "Lumières", type: "slider", min: 0, max: 1, step: 0.05 }
+        { key: "lights", label: "Intensité des lumières", type: "slider", min: 0, max: 1, step: 0.05 },
+        { key: "lightSize", label: "Taille des lumières", type: "slider", min: 0.3, max: 3, step: 0.1 }
       ]
     },
     {
@@ -783,10 +785,10 @@ void main() {
   vec4 vp = uView * vec4(p, 1.0);
   gl_Position = uProj * vp;
   float tail = aRun.w;
-  gl_PointSize = clamp(uPx * mix(0.4, 1.0, tail) / max(0.2, -vp.z), 2.0, 64.0);
+  gl_PointSize = clamp(uPx * mix(0.4, 1.0, tail) / max(0.2, -vp.z), 2.0, 160.0);
   float fade = clamp((-vp.z - uFadeNear) / (uFadeFar - uFadeNear), 0.0, 1.0);
   float ends = smoothstep(0.0, 0.06, t) * (1.0 - smoothstep(0.94, 1.0, t));
-  vA = on * ends * uAmp * tail * tail * mix(1.0, 0.35, fade) * mix(uDim * uDim, 1.0, aHi);
+  vA = on * ends * uAmp * tail * tail * mix(0.55, 1.0, step(0.999, tail)) * mix(1.0, 0.35, fade) * mix(uDim * uDim, 1.0, aHi);
 }`;
   const LIGHT_FS = `
 precision mediump float;
@@ -800,7 +802,7 @@ void main() {
   float a = (0.8 * (1.0 - smoothstep(0.05, 0.22, r2)) + 0.45 * pow(1.0 - r2, 3.0)) * vA;
   gl_FragColor = vec4(uTint * a, a);
 }`;
-  const LIGHT_TRAIL = 12;
+  const LIGHT_TRAIL = 24;
   const LIGHT_TRAIL_LENGTH = 0.09;
 
   function compile(gl, type, src) {
@@ -2288,10 +2290,12 @@ void main() {
       gl.uniform1f(u.uClock, state.clock);
       gl.uniform1f(u.uWave, state.settings.wave * 2);
       gl.uniform1f(u.uDim, state.dim);
-      gl.uniform1f(u.uPx, state.height * 0.027 * Math.sqrt(state.unit));
+      const size = state.settings.lightSize;
+      gl.uniform1f(u.uPx, state.height * 0.027 * Math.sqrt(state.unit) * size);
       gl.uniform1f(u.uAmp, state.settings.lights);
-      // Vue de près : traînée plus courte, pour rester un trait continu et non une suite de points.
-      gl.uniform1f(u.uTrail, Math.min(1, Math.max(0.4, (state.camDist || state.distance) / state.home)));
+      // La traînée suit la taille. Vue de près, elle raccourcit, pour rester un trait continu et non
+      // une suite de points.
+      gl.uniform1f(u.uTrail, size * Math.min(1, Math.max(0.4, (state.camDist || state.distance) / state.home)));
       gl.uniform1f(u.uDuty, 0.16);
       gl.uniform3f(u.uTint, tint[0], tint[1], tint[2]);
       bindAttribs(lightProg, LIGHT_LAYOUT, lightBuf, lightHiBuf);

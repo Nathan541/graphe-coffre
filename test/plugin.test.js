@@ -718,6 +718,8 @@ test("disposition : la répulsion hiérarchique écarte les enfants de leur pare
   assert.ok(Math.abs(d1.file / d0.file - 2) < 1e-3, `${d1.file / d0.file}`);
   assert.ok(dist(0.5).folder > d0.folder && dist(0.5).folder < d1.folder);
   assert.equal(NG.sanitizeSettings({ hierarchy: 3 }).hierarchy, 1);
+  assert.equal(NG.sanitizeSettings({ lightSize: 9 }).lightSize, 3);
+  assert.equal(NG.sanitizeSettings({}).lightSize, 1, "taille des lumières d'origine");
   assert.equal(NG.DEFAULT_SETTINGS.hierarchy, 0.3);
 });
 
