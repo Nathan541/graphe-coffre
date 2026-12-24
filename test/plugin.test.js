@@ -720,6 +720,9 @@ test("disposition : la répulsion hiérarchique écarte les enfants de leur pare
   assert.equal(NG.sanitizeSettings({ hierarchy: 3 }).hierarchy, 1);
   assert.equal(NG.sanitizeSettings({ lightSize: 9 }).lightSize, 3);
   assert.equal(NG.sanitizeSettings({}).lightSize, 1, "taille des lumières d'origine");
+  assert.equal(NG.sanitizeSettings({}).linkWidth, 1, "liaisons d'un pixel par défaut");
+  assert.equal(NG.sanitizeSettings({ linkWidth: 0 }).linkWidth, 0.2);
+  assert.equal(NG.sanitizeSettings({ linkWidth: 9 }).linkWidth, 4);
   assert.equal(NG.DEFAULT_SETTINGS.hierarchy, 0.3);
 });
 

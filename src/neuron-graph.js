@@ -95,6 +95,8 @@
     // Liaisons blanches (24 décembre 2026) : arborescence discrète, liaisons entre pages et fichiers
     // (propriétés, liens, PDF et images) plus présentes.
     linkOpacity: 0.3,
+    // Épaisseur en pixels de l'écran, la même à tous les zooms. Sous 1, le trait s'affine en s'estompant.
+    linkWidth: 1,
     pageLinks: 0.4,
     // Petites lumières blanches qui vont d'une page à celle qu'elle cite (celle qui a le rétrolien).
     lights: 0.8,
@@ -131,6 +133,7 @@
         { key: "curvature", label: "Courbure", type: "slider", min: 0, max: 1, step: 0.05 },
         { key: "wave", label: "Ondulation", type: "slider", min: 0, max: 1, step: 0.05 },
         { key: "linkOpacity", label: "Opacité", type: "slider", min: 0.1, max: 1, step: 0.05 },
+        { key: "linkWidth", label: "Épaisseur des liaisons", type: "slider", min: 0.2, max: 4, step: 0.1 },
         { key: "pageLinks", label: "Liaisons entre pages", type: "slider", min: 0, max: 1, step: 0.05 },
         { key: "lights", label: "Intensité des lumières", type: "slider", min: 0, max: 1, step: 0.05 },
         { key: "lightSize", label: "Taille des lumières", type: "slider", min: 0.3, max: 3, step: 0.1 }
@@ -203,6 +206,8 @@
   // Zoom le plus proche permis (distance de caméra) : ×7,8 par rapport à la vue de départ, pour
   // atteindre le haut du graphique d'apparition des noms (×8).
   const MIN_DISTANCE = 0.3;
+  // Vue globale (au départ et avec Échap) : recul par rapport à la distance où le graphe remplit la vue.
+  const OVERVIEW = 1.25;
   // Hiérarchie des noms : échelle typographique de ratio 1,25. Le titre sous le numéro d'un
   // dossier de premier niveau mesure NUM_TITLE_EM × la taille du numéro (16 px à la vue de
   // départ) ; chaque niveau plus bas est 1,25 fois plus petit, et un fichier est encore un cran
@@ -647,8 +652,65 @@ void main() {
 }`;
   const LINE_FS = `
 precision mediump float;
+uniform float uThin;
 varying vec4 vColor;
-void main() { gl_FragColor = vColor; }`;
+void main() { gl_FragColor = vColor * uThin; }`;
+  // Liaisons de plus d'un pixel : WebGL ne trace que des lignes d'un pixel, chaque segment devient donc un
+  // ruban face à l'écran. Un segment = une instance, ses deux bouts (A et B) sont lus dans le même tampon que
+  // les lignes, rangés par quatre : [position, début de w1], [fin de w1, début de w2], [fin de w2, s, phase,
+  // queue], couleur.
+  const RIBBON_VS = `
+attribute vec2 aCorner;
+attribute vec4 aA0;
+attribute vec4 aA1;
+attribute vec4 aA2;
+attribute vec4 aAColor;
+attribute vec4 aB0;
+attribute vec4 aB1;
+attribute vec4 aB2;
+attribute vec4 aBColor;
+attribute float aHi;
+uniform mat4 uProj;
+uniform mat4 uView;
+uniform float uTime;
+uniform float uMotion;
+uniform float uWave;
+uniform float uFlat;
+uniform float uDim;
+uniform float uBoost;
+uniform float uFadeNear;
+uniform float uFadeFar;
+uniform vec2 uScreen;
+uniform float uWidth;
+varying vec4 vColor;
+vec4 place(vec4 q0, vec4 q1, vec4 q2) {
+  float s = q2.y;
+  float env = mix(sin(3.14159 * s), s * s * 1.3, q2.w);
+  vec3 wave = vec3(q0.w, q1.xy) * sin(uTime * 1.7 + s * 7.0 + q2.z) + vec3(q1.zw, q2.x) * cos(uTime * 1.2 + s * 5.0 + q2.z * 1.7);
+  vec3 p = q0.xyz + wave * env * uMotion * uWave;
+  p.z *= (1.0 - uFlat);
+  return uView * vec4(p, 1.0);
+}
+void main() {
+  vec4 a = place(aA0, aA1, aA2);
+  vec4 b = place(aB0, aB1, aB2);
+  // Bout passé derrière la caméra : ramené juste devant elle.
+  float near = -0.05;
+  if (a.z > near && b.z < near) a = mix(a, b, (near - a.z) / (b.z - a.z));
+  else if (b.z > near && a.z < near) b = mix(b, a, (near - b.z) / (a.z - b.z));
+  vec4 ca = uProj * a;
+  vec4 cb = uProj * b;
+  vec2 dir = (cb.xy / cb.w - ca.xy / ca.w) * uScreen;
+  float len = length(dir);
+  dir = len > 0.0001 ? dir / len : vec2(1.0, 0.0);
+  gl_Position = aCorner.x < 0.5 ? ca : cb;
+  gl_Position.xy += vec2(-dir.y, dir.x) * aCorner.y * uWidth / uScreen * gl_Position.w;
+  float z = aCorner.x < 0.5 ? a.z : b.z;
+  vec4 color = aCorner.x < 0.5 ? aAColor : aBColor;
+  float fade = clamp((-z - uFadeNear) / (uFadeFar - uFadeNear), 0.0, 1.0);
+  float alpha = min(0.9, color.a * mix(1.0, 0.28, fade) * mix(uDim, uBoost, aHi));
+  vColor = vec4(color.rgb * alpha, alpha);
+}`;
 
   const POINT_VS = `
 attribute vec3 aPos;
@@ -723,8 +785,9 @@ void main() {
   gl_FragColor = vec4(vColor.rgb * a, a);
 }`;
 
-  // Halo rouge et orange : une couronne douce autour du graphe, plus faible en son centre pour que les
-  // points restent lisibles. Un grain très fin évite les bandes de couleur sur fond noir.
+  // Halo rouge et orange : la lumière d'un astre caché derrière la sphère. Il est posé au fond de l'écran,
+  // le plus fort au bord de la sphère, presque éteint en son centre, et se perd doucement vers l'extérieur.
+  // Un grain très fin évite les bandes de couleur sur fond noir.
   const CORONA_VS = `
 attribute vec2 aXY;
 void main() { gl_Position = vec4(aXY, 0.0, 1.0); }`;
@@ -733,16 +796,15 @@ precision highp float;
 uniform vec2 uCenter;
 uniform float uRadius;
 uniform float uAmp;
-uniform float uTurn;
 void main() {
   vec2 p = (gl_FragCoord.xy - uCenter) / uRadius;
   float d = length(p);
-  float side = 0.5 + 0.5 * sin(atan(p.y, p.x) + uTurn);
-  float ring = exp(-pow((d - 0.92) / 0.42, 2.0)) * (0.55 + 0.45 * sin(atan(p.y, p.x) * 2.0 - uTurn * 0.6));
-  float core = exp(-d * d * 1.5);
-  vec3 tint = mix(vec3(0.843, 0.216, 0.059), vec3(1.0, 0.45, 0.07), side);
+  float side = 0.5 + 0.5 * dot(p / max(d, 0.001), vec2(0.6, 0.8));
+  float behind = 0.07 + 0.93 * exp(-pow(max(0.0, 1.0 - d) / 0.38, 2.0));
+  float glow = behind * exp(-pow(max(0.0, d - 1.0) / 0.62, 1.4)) * (0.75 + 0.25 * side);
+  vec3 tint = mix(vec3(0.843, 0.16, 0.05), vec3(1.0, 0.45, 0.07), side);
   float grain = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5;
-  float a = max(0.0, (0.62 * ring + 0.38 * core) * uAmp + grain * 0.008 * step(0.004, uAmp));
+  float a = max(0.0, glow * uAmp + grain * 0.008 * step(0.004, uAmp));
   gl_FragColor = vec4(tint * a, a);
 }`;
 
@@ -844,6 +906,7 @@ void main() {
     return { fields: out, stride: offset };
   }
   const LINE_LAYOUT = makeLayout([["aPos", 3], ["aW1", 3], ["aW2", 3], ["aS", 1], ["aPhase", 1], ["aTail", 1], ["aColor", 4]]);
+  const RIBBON_LAYOUT = makeLayout([["aA0", 4], ["aA1", 4], ["aA2", 4], ["aAColor", 4], ["aB0", 4], ["aB1", 4], ["aB2", 4], ["aBColor", 4]]);
   const LIGHT_LAYOUT = makeLayout([["aP0", 3], ["aC1", 3], ["aC2", 3], ["aP1", 3], ["aW1", 3], ["aW2", 4], ["aRun", 4]]);
   const CORONA_LAYOUT = makeLayout([["aXY", 2]]);
   const POINT_LAYOUT = makeLayout([["aPos", 3], ["aColor", 4], ["aSize", 1], ["aPhase", 1]]);
@@ -932,6 +995,12 @@ void main() {
       return { destroy() {}, setGraph() {} };
     }
     const lineProg = program(gl, LINE_VS, LINE_FS);
+    // Sans cette extension (très rare), les liaisons restent à un pixel au plus.
+    const instancing = gl.getExtension("ANGLE_instanced_arrays");
+    const ribbonProg = instancing ? program(gl, RIBBON_VS, LINE_FS) : null;
+    const ribbonBuf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, ribbonBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, -1, 1, -1, 0, 1, 1, 1]), gl.STATIC_DRAW);
     const pointProg = program(gl, POINT_VS, POINT_FS);
     const nodeProg = program(gl, POINT_VS, NODE_FS);
     const haloProg = program(gl, POINT_VS, HALO_FS);
@@ -980,7 +1049,7 @@ void main() {
       yaw: 0.6,
       pitch: 0.32,
       pitchGoal: null,
-      distance: NUM_REF_DEPTH,
+      distance: OVERVIEW * NUM_REF_DEPTH,
       home: NUM_REF_DEPTH,
       unit: 1,
       target: [0, 0, 0],
@@ -1055,7 +1124,7 @@ void main() {
       if (page) state.distanceBeforeSelect = memo.beforeSelect;
       else if (memo.page && !state.focusSet) {
         state.targetGoal = [0, 0, 0];
-        state.distanceGoal = memo.beforeSelect || state.home;
+        state.distanceGoal = memo.beforeSelect || overviewDistance();
       }
       // Même cadrage qu'avant, déplacé avec le point regardé.
       const watched = page ? memo.page : !memo.page && state.focusSet ? memo.folder : null;
@@ -1075,14 +1144,14 @@ void main() {
       radii.sort((a, b) => a - b);
       const last = radii.length - 1;
       const reach = last < 0 ? 1 : Math.min(radii[last], 1.2 * radii[Math.floor(last * 0.97)]);
-      const before = state.home;
+      const before = overviewDistance();
       state.home = NUM_REF_DEPTH * Math.min(6, Math.max(1, reach));
       state.unit = state.home / NUM_REF_DEPTH;
       // Déjà en vue d'ensemble (ou premier affichage) : la caméra suit la nouvelle étendue.
       const goal = state.distanceGoal != null ? state.distanceGoal : state.distance;
       if (Math.abs(goal - before) < 0.01) {
-        if (state.time) state.distanceGoal = state.home;
-        else state.distance = state.home;
+        if (state.time) state.distanceGoal = overviewDistance();
+        else state.distance = overviewDistance();
       }
     }
 
@@ -1645,7 +1714,7 @@ void main() {
         state.distanceGoal = Math.min(4 * state.unit, Math.max(0.9, b.radius * 2.6 + 0.35));
       } else {
         state.targetGoal = [0, 0, 0];
-        state.distanceGoal = state.distanceBeforeFocus || state.home;
+        state.distanceGoal = state.distanceBeforeFocus || overviewDistance();
         state.distanceBeforeFocus = null;
       }
       updateHighlight();
@@ -2072,7 +2141,7 @@ void main() {
       state.distanceBeforeFocus = null;
       state.distanceBeforeSelect = null;
       state.targetGoal = [0, 0, 0];
-      state.distanceGoal = state.home;
+      state.distanceGoal = overviewDistance();
       state.pitchGoal = 0.32;
       updateHighlight();
       renderCard();
@@ -2141,6 +2210,9 @@ void main() {
         }
       }
       return best;
+    }
+    function overviewDistance() {
+      return OVERVIEW * state.home;
     }
     // Zoom le plus éloigné permis.
     function maxDistance() {
@@ -2269,18 +2341,46 @@ void main() {
       if (u.uFadeFar) gl.uniform1f(u.uFadeFar, (state.camDist || state.distance) + 1.6 * state.unit);
     }
 
+    // Le halo ne suit ni le zoom, ni les déplacements, ni la rotation : sa place et sa taille sont celles de
+    // la sphère en vue globale, et le graphe passe devant.
     function drawCorona() {
       gl.useProgram(coronaProg.p);
       const u = coronaProg.uniforms;
-      const c = transform(mat4Multiply(state.proj, state.view), 0, 0, 0);
-      const depth = Math.max(0.2, c[3]);
-      gl.uniform2f(u.uCenter, ((c[0] / depth) * 0.5 + 0.5) * state.width, ((c[1] / depth) * 0.5 + 0.5) * state.height);
-      gl.uniform1f(u.uRadius, (state.unit * 1.05 * state.proj[5] * state.height * 0.5) / depth);
-      gl.uniform1f(u.uAmp, state.settings.halo * 0.42 * (state.theme.light ? 1.4 : 1) * (0.92 + 0.08 * Math.sin(state.clock * 0.35)));
-      gl.uniform1f(u.uTurn, state.clock * 0.06);
+      gl.uniform2f(u.uCenter, state.width * 0.5, state.height * (0.5 + 0.5 * (state.zoneShift || 0)));
+      gl.uniform1f(u.uRadius, (state.unit * state.proj[5] * state.height * 0.5) / (overviewDistance() * state.fit));
+      gl.uniform1f(u.uAmp, state.settings.halo * 0.52 * (state.theme.light ? 1.4 : 1));
       bindAttribs(coronaProg, CORONA_LAYOUT, coronaBuf, null);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       disableAll(coronaProg);
+    }
+    function drawLinks() {
+      const width = state.settings.linkWidth;
+      const prog = width > 1 && ribbonProg ? ribbonProg : lineProg;
+      gl.useProgram(prog.p);
+      setCommon(prog);
+      const u = prog.uniforms;
+      gl.uniform1f(u.uDim, state.dim);
+      gl.uniform1f(u.uBoost, state.boost);
+      gl.uniform1f(u.uWave, state.settings.wave * 2);
+      gl.uniform1f(u.uThin, Math.min(1, width));
+      if (prog === lineProg) {
+        bindAttribs(lineProg, LINE_LAYOUT, lineBuf, lineHiBuf);
+        gl.drawArrays(gl.LINES, 0, state.lineCount);
+      } else {
+        gl.uniform2f(u.uScreen, state.width, state.height);
+        gl.uniform1f(u.uWidth, width);
+        bindAttribs(ribbonProg, RIBBON_LAYOUT, lineBuf, lineHiBuf);
+        // Une valeur de mise en avant par bout dans le tampon, identique pour les deux : une sur deux suffit.
+        gl.vertexAttribPointer(ribbonProg.attribs.aHi, 1, gl.FLOAT, false, 8, 0);
+        const perSegment = Object.keys(ribbonProg.attribs).filter((name) => name !== "aCorner").map((name) => ribbonProg.attribs[name]);
+        for (const loc of perSegment) instancing.vertexAttribDivisorANGLE(loc, 1);
+        gl.bindBuffer(gl.ARRAY_BUFFER, ribbonBuf);
+        gl.enableVertexAttribArray(ribbonProg.attribs.aCorner);
+        gl.vertexAttribPointer(ribbonProg.attribs.aCorner, 2, gl.FLOAT, false, 0, 0);
+        instancing.drawArraysInstancedANGLE(gl.TRIANGLE_STRIP, 0, 4, state.lineCount / 2);
+        for (const loc of perSegment) instancing.vertexAttribDivisorANGLE(loc, 0);
+      }
+      disableAll(prog);
     }
     function drawLights() {
       gl.useProgram(lightProg.p);
@@ -2404,8 +2504,8 @@ void main() {
       view = mat4Multiply(rotationX(state.pitch), view);
       // Écran en hauteur (téléphone) : on recule la caméra pour que tout le graphe tienne en largeur.
       const aspect = state.width / state.height;
-      const fit = Math.max(aspect < 1 ? Math.pow(1 / aspect, 0.95) : 1, state.zoneFit || 1);
-      state.camDist = state.distance * fit;
+      state.fit = Math.max(aspect < 1 ? Math.pow(1 / aspect, 0.95) : 1, state.zoneFit || 1);
+      state.camDist = state.distance * state.fit;
       view = mat4Multiply(translation(0, 0, -state.camDist), view);
       container.classList.toggle("ng-narrow", state.width / state.dpr < 560);
       state.view = view;
@@ -2433,15 +2533,7 @@ void main() {
       gl.drawArrays(gl.POINTS, 0, state.starCount);
       disableAll(pointProg);
 
-      // Filaments.
-      gl.useProgram(lineProg.p);
-      setCommon(lineProg);
-      gl.uniform1f(lineProg.uniforms.uDim, state.dim);
-      gl.uniform1f(lineProg.uniforms.uBoost, state.boost);
-      gl.uniform1f(lineProg.uniforms.uWave, state.settings.wave * 2);
-      bindAttribs(lineProg, LINE_LAYOUT, lineBuf, lineHiBuf);
-      gl.drawArrays(gl.LINES, 0, state.lineCount);
-      disableAll(lineProg);
+      drawLinks();
 
       if (state.settings.lights > 0 && state.lightCount) drawLights();
 
