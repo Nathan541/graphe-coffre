@@ -1,6 +1,6 @@
 # Graphe du coffre
 
-Module Obsidian qui affiche le coffre en graphe 3D : filaments courbes aux couleurs douces qui ondulent, poussière d’espace, rotation lente, fond du thème Obsidian, bascule 2D / 3D. Fonctionne sur ordinateur et sur mobile, en WebGL pur, sans bibliothèque.
+Module Obsidian qui affiche le coffre en graphe 3D : filaments blancs, lumières qui circulent entre les pages, léger halo rouge et orange, poussière d’espace, rotation lente, fond du thème Obsidian, bascule 2D / 3D. Fonctionne sur ordinateur et sur mobile, en WebGL pur, sans bibliothèque.
 
 ## Lecture du graphe
 
@@ -10,37 +10,42 @@ Module Obsidian qui affiche le coffre en graphe 3D : filaments courbes aux coule
 - Une sphère de poussière très fine entoure le graphe. L'intérieur reste dégagé, le reste de la poussière flotte à l'extérieur.
 - Les dossiers et les notes sont reliés par l'arborescence. Les liens `[[ ]]` entre notes, ceux du contenu des pages comme ceux des propriétés, sont des filaments qui traversent les gerbes.
 - Les liens des PDF et des images (par exemple les personnes indiquées dans leurs propriétés) sont lus dans `Index du coffre.json`, tenu à jour par le module « Index du coffre », et dessinés comme ceux des notes. Le graphe les relit à chaque mise à jour de cet index.
-- Les liaisons entre pages et fichiers (liens, propriétés, PDF et images) sont plus claires que les liens d'arborescence, pour rester visibles dans la vue d'ensemble sans cliquer sur un fichier. Le curseur « Liaisons entre pages » (partie « Liens » des réglages) règle leur opacité, indépendamment de « Opacité » qui ne concerne plus que l'arborescence. À 0, elles ne sont plus dessinées.
-- Noms affichés, indépendants du zoom : en vue d'ensemble, les dossiers de premier niveau ; dossier ouvert, son contenu direct (sous-dossiers, notes et fichiers). Le nœud survolé ou sélectionné est toujours nommé. Les noms ne se chevauchent pas : chacun prend l'une des huit places autour de son point, par ordre d'importance (survol, sélection, dossiers de premier niveau, dossiers, puis notes les plus reliées), et s'efface en fondu s'il n'y a plus de place. Un nom trop long est coupé par « … » (nom complet au survol). Taille minimale 10 px.
+- Toutes les liaisons sont blanches (de la couleur du texte sur un fond clair). Celles entre pages et fichiers (liens, propriétés, PDF et images) sont plus présentes que celles de l'arborescence. Une longue liaison s'atténue en son milieu, et celles d'une page très reliée sont plus fines, pour que l'ensemble reste lisible. Le curseur « Liaisons entre pages » (partie « Liens » des réglages) règle leur opacité, indépendamment de « Opacité » qui ne concerne que l'arborescence. À 0, elles ne sont plus dessinées.
+- Une petite lumière blanche parcourt chaque lien entre deux pages, de celle qui cite vers celle qui est citée : une page qui a un rétrolien reçoit donc des lumières. Curseur « Lumières » (partie « Liens »), 0 pour les éteindre. « Figer » les arrête.
+- Un léger halo rouge et orange entoure le graphe. Curseur « Halo rouge et orange » (partie « Univers »), 0 pour l'éteindre.
+- Noms affichés, indépendants du zoom : en vue d'ensemble, les dossiers de premier niveau ; dossier ouvert, son contenu direct (sous-dossiers, notes et fichiers). Le nœud survolé ou sélectionné est toujours nommé. Les noms ne se chevauchent pas : chacun prend l'une des huit places autour de son point, par ordre d'importance (survol, sélection, dossiers de premier niveau, dossiers, puis notes les plus reliées), et s'écarte s'il n'y a plus de place, un trait fin le reliant alors à son point. Un nom trop long est coupé par « … » (nom complet au survol). Taille minimale 10 px.
 - Hiérarchie des noms : tous de la couleur du titre sous les numéros ; échelle de ratio 1,25 selon la profondeur dans l'arborescence (titre du dossier de premier niveau 16 px à la vue de départ, puis 12,8, 10,2 et 8,2 px ; un fichier est 0,85 fois plus petit qu'un dossier du même niveau), tous les noms d'une gerbe grossissant ensemble au zoom.
 - Tous les dossiers ont leur point et leur nom (réglage « Noms affichés : Dossiers »), sous-dossiers compris, même vides, reliés à leur dossier parent.
-- `Index du coffre.md` (module « Index du coffre ») est exclu.
+- La racine du coffre et les fichiers `Index du coffre.md` et `Index du coffre.json` (module « Index du coffre ») ne sont pas dessinés. Ils restent visibles dans l'explorateur de fichiers. Les autres fichiers posés à la racine sont des points neutres, sans groupe dans la légende.
 
 ## Utilisation
 
 - Ouvrir : icône en orbite dans la barre latérale, ou commande « Graphe du coffre : Ouvrir le graphe du coffre ».
 - Tourner : glisser. Zoomer : molette ou pincement. En 2D, glisser déplace la vue.
-- Toucher ou cliquer un nom de la légende : focus sur ce dossier (caméra centrée sur ses nœuds, le reste atténué). « Racine » regroupe les notes et fichiers posés directement à la racine du coffre. Un second toucher sur le même nom, ou un toucher dans le vide, revient à la vue d'ensemble.
-- Toucher ou cliquer un dossier dans l'explorateur de fichiers d'Obsidian : le graphe s'ouvre (ou revient au premier plan) centré sur ce dossier, sous-dossiers compris (ex. « 1 Projets/Appli recettes »). Un second clic garde le focus. Toucher le vide de l'explorateur, hors de tout dossier ou fichier, affiche la vue d'ensemble du coffre. La flèche de l'explorateur ne fait que déplier ou replier.
-- Cliquer un fichier dans l'explorateur (ordinateur) : le graphe s'ouvre ou revient au premier plan, centré sur ce fichier, et la page s'affiche dans un panneau à droite du graphe, créé une fois puis réutilisé. Cmd, Ctrl, Maj ou Alt gardent le comportement habituel d'Obsidian, de même que le mobile.
+- Toucher ou cliquer un nom de la légende : focus sur ce dossier (caméra centrée sur ses nœuds, le reste atténué). Un second toucher sur le même nom, ou un toucher dans le vide, revient à la vue d'ensemble.
+- Toucher ou cliquer un dossier dans l'explorateur de fichiers d'Obsidian : sur ordinateur, sa page s'ouvre en plein écran par-dessus le graphe, qui se centre derrière elle sur ce dossier, sous-dossiers compris. La page d'un dossier est la note du même nom qu'il contient, sinon une page qui liste son contenu. Si « Index du coffre » le permet, les propriétés du dossier s'affichent dans son panneau. Sur mobile, seul le graphe s'ouvre, centré sur le dossier. Toucher le vide de l'explorateur, hors de tout dossier ou fichier, affiche la vue d'ensemble du coffre. La flèche de l'explorateur ne fait que déplier ou replier.
+- Cliquer un fichier dans l'explorateur (ordinateur) : sa page s'ouvre en plein écran par-dessus le graphe, dans un onglet créé une fois puis réutilisé, et le graphe se centre derrière elle sur ce fichier. Cmd, Ctrl, Maj ou Alt gardent le comportement habituel d'Obsidian, de même que le mobile.
+- Fichier autre qu'une note (Google Sheets, Docs, Slides, PDF, image, etc.) : au lieu d'ouvrir le fichier, une page s'affiche comme pour une note, avec son nom, son résumé, un aperçu pour une image, et un bouton qui ouvre le fichier (dans Google pour un fichier Google, dans Obsidian s'il sait le lire, sinon dans l'application de l'ordinateur).
 - Dossier ouvert : son nom (précédé de son numéro pour un dossier de premier niveau) s'affiche en haut à droite, en glissant depuis le nom touché. Toucher ce titre remonte d'un niveau.
 - Toucher ou cliquer un point-dossier dans le graphe : focus sur ce dossier, et l'explorateur de fichiers révèle le même dossier (parents dépliés, dossier déplié, défilement jusqu'à lui ; barre latérale rouverte sur ordinateur).
-- Échap, avec le clavier dans le graphe ou dans l'explorateur de fichiers : ferme les réglages s'ils sont ouverts, sinon revient à la vue par défaut (focus et sélection levés, caméra recentrée, zoom et inclinaison d'origine).
+- Échap, depuis une page qui recouvre le graphe, depuis le graphe ou depuis l'explorateur de fichiers : ferme les réglages s'ils sont ouverts, sinon ramène au graphe à la vue par défaut (vue globale, focus et sélection levés, zoom et inclinaison d'origine). Dans un champ de saisie, un menu ou une fenêtre d'Obsidian, Échap garde son rôle habituel.
 - Menu « ••• » en haut d'une page, « Ouvrir dans le graphe » : le graphe passe au premier plan, centré sur cette page (sur ordinateur, la page s'affiche aussi dans le panneau à droite du graphe).
-- Toucher ou cliquer une note ou un fichier dans le graphe : la caméra se centre dessus, ses voisins ressortent, et la page s'affiche dans le panneau à droite du graphe (sur mobile, dans un nouvel onglet). Le bouton « Ouvrir » de la fiche fait de même.
+- Toucher ou cliquer une note ou un fichier dans le graphe : la caméra se centre dessus et s'en approche, ses voisins ressortent, et la page s'affiche dans le panneau à droite du graphe (sur mobile, dans un nouvel onglet). Le bouton « Ouvrir » de la fiche fait de même.
 - « Afficher les archives » ou « Masquer les archives » : les éléments dont la propriété `état` vaut `Archivé` sont masqués par défaut. Le bouton n'existe qu'avec le module « Index du coffre » 0.19.0 ou plus, et agit aussi sur l'explorateur de fichiers.
 - « Passer en 2D / 3D », « Figer / Animer » et « Réglages » en haut de la vue sur ordinateur, et dans le menu « ••• » de l'onglet (seul accès sur mobile, où les boutons sont masqués et la légende remontée au-dessus de la barre de navigation).
-- Réglages (enregistrés dans `data.json` du module) : fond (Gris Claude, Crépuscule, Nuit, Noir pur, thème Obsidian) et assombrissement, courbure, ondulation et opacité des liens, taille des nœuds, noms affichés, espacement, répulsion hiérarchique (0 % = forme compacte ; à 100 % un sous-dossier est 3 fois plus loin de son parent et un fichier 2 fois plus loin de son dossier, le graphe s'agrandissant au lieu de se tasser ; 30 % par défaut), poussière, sphère et sa distance, rotation automatique, légende.
+- Réglages (enregistrés dans `data.json` du module) : fond (Gris Claude, Crépuscule, Nuit, Noir pur, thème Obsidian) et assombrissement, courbure, ondulation et opacité des liens, taille des nœuds, noms affichés, espacement, répulsion hiérarchique (0 % = forme compacte ; à 100 % un sous-dossier est 3 fois plus loin de son parent et un fichier 2 fois plus loin de son dossier, le graphe s'agrandissant au lieu de se tasser ; 30 % par défaut), lumières, halo, poussière, sphère et sa distance, rotation automatique, légende.
 - Le graphe se met à jour tout seul après une création, une suppression, un renommage ou un changement de liens.
 
 ## Structure
 
 - `src/neuron-graph.js` : moteur de rendu (disposition, filaments, shaders, gestes). Utilisable seul dans une page web.
-- `src/plugin.js` : la vue Obsidian.
+- `src/plugin.js` : la vue Obsidian, la page des fichiers et des dossiers, les clics de l'explorateur. Pour un autre module : `app.plugins.plugins["graphe-coffre"].returnToGraph()` ramène au graphe en vue globale, `graph.getSelected()` donne l'élément sélectionné.
 - `build.js` : assemble `plugin/main.js` et `plugin/styles.css` (`npm run build`, aucune dépendance).
 - `prototype/` : page de démonstration (`node prototype/serve.js`, puis http://localhost:8765/) et essai du module assemblé (`plugin-test.html`).
 
 ## Installation
+
+Depuis la version 0.18.0, les anciennes valeurs d'opacité des liens ne sont pas reprises : elles étaient réglées pour des liens colorés.
 
 Copier `plugin/manifest.json`, `plugin/main.js` et `plugin/styles.css` dans `<coffre>/.obsidian/plugins/graphe-coffre/`, puis activer « Graphe du coffre » dans Réglages, Modules complémentaires.
 

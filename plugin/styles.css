@@ -1,8 +1,11 @@
 /* Graphe du coffre : généré par build.js */
-.ng-root { position: relative; overflow: hidden; background: var(--background-primary, #1e1e1e); color: var(--text-normal, #dadada); font-family: var(--font-interface, -apple-system, "Inter", system-ui, sans-serif); }
-.ng-root.ng-dark { --text-normal: #dadada; --text-muted: #a3a3a3; --text-faint: #6f6f6f; --background-secondary: #242424; --background-modifier-border: #363636; --background-modifier-form-field: #2a2a2a; --interactive-normal: #363636; --interactive-hover: #3f3f3f; --background-primary: var(--ng-bg, #1e1e1e); color: #dadada; }
+.ng-root { --ng-surface: var(--background-secondary, #f4f4f5); --ng-line: var(--background-modifier-border, #ddd); --ng-hover: var(--background-modifier-hover, rgba(0, 0, 0, 0.06)); position: relative; overflow: hidden; background: var(--background-primary, #1e1e1e); color: var(--text-normal, #dadada); font-family: var(--font-interface, -apple-system, "Inter", system-ui, sans-serif); }
+.ng-root.ng-dark { --text-normal: #dadada; --text-muted: #a3a3a3; --text-faint: #6f6f6f; --background-secondary: #242424; --background-modifier-border: #363636; --background-modifier-form-field: #2a2a2a; --interactive-normal: #363636; --interactive-hover: #3f3f3f; --background-primary: var(--ng-bg, #1e1e1e); --ng-surface: rgba(24, 24, 26, 0.72); --ng-line: rgba(255, 255, 255, 0.1); --ng-hover: rgba(255, 255, 255, 0.09); color: #dadada; }
 .ng-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: grab; }
 .ng-labels { position: absolute; inset: 0; pointer-events: none; }
+/* Bords assombris : la légende et les boutons se lisent sans être gênés par les points. */
+.ng-labels::before { content: ""; position: absolute; inset: 0; background: radial-gradient(ellipse 72% 78% at 50% 50%, transparent 62%, var(--ng-bg, transparent) 128%); }
+.ng-leaders { position: absolute; inset: 0; width: 100%; height: 100%; fill: none; stroke: var(--text-muted, #a3a3a3); stroke-width: 0.75; opacity: 0.45; }
 .ng-label { position: absolute; left: 0; top: 0; pointer-events: auto; cursor: pointer; white-space: nowrap; font-size: 11px; line-height: 1.2; color: var(--text-muted, #a3a3a3); margin: 0.8em 0 0 0.8em; text-shadow: 0 0 4px var(--background-primary, #1e1e1e), 0 0 2px var(--background-primary, #1e1e1e); }
 .ng-label.ng-k-root, .ng-label.ng-k-folder { font-weight: 400; color: var(--text-muted, #a3a3a3); }
 .ng-label.ng-num { display: flex; flex-direction: column; align-items: flex-start; gap: 0.2em; font-size: 32px; margin: 0; translate: -50% -50%; line-height: 1; text-shadow: 0 0 14px rgba(0, 0, 0, 0.55); }
@@ -18,20 +21,29 @@
 .ng-hud > * { pointer-events: auto; }
 .ng-head { position: absolute; left: 20px; top: 16px; }
 .ng-title { font-weight: 600; font-size: 18px; color: var(--text-normal, #dadada); }
-.ng-sub { font-size: 12px; color: var(--text-faint, #666); margin-top: 3px; }
+.ng-title { letter-spacing: -0.01em; }
+.ng-sub { font-size: 12px; color: var(--text-muted, #a3a3a3); margin-top: 4px; font-variant-numeric: tabular-nums; }
 .ng-legend { position: absolute; left: 20px; bottom: 18px; font-size: 12px; color: var(--text-muted, #a3a3a3); }
-.ng-bar { display: flex; width: 180px; height: 8px; margin-bottom: 9px; }
-.ng-bar span { flex: 1; min-width: 0; }
+.ng-legend { width: 200px; }
+.ng-bar { display: flex; gap: 2px; width: 100%; height: 4px; margin-bottom: 14px; }
+.ng-bar span { flex: 1; min-width: 2px; border-radius: 2px; }
 .ng-legend-title { font-size: 26px; font-weight: 700; letter-spacing: -0.01em; color: var(--text-normal, #f2f2f2); margin: 0 0 6px; }
 .ng-legend-dot { font-weight: 800; }
 .ng-legend-row { display: flex; align-items: center; gap: 8px; margin: 0 -6px; padding: 4px 6px; border-radius: 6px; cursor: pointer; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; touch-action: manipulation; transition: opacity .2s, color .2s, background .2s; }
 .ng-legend-row:hover { color: var(--text-normal, #dadada); }
 .ng-legend.ng-focusing .ng-legend-row { opacity: 0.45; }
 .ng-legend.ng-focusing .ng-legend-row.ng-on { opacity: 1; color: var(--text-normal, #dadada); font-weight: 600; background: var(--background-modifier-hover, rgba(255,255,255,0.07)); }
-.ng-legend-row i { width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
-.ng-controls { position: absolute; right: 16px; top: 14px; display: flex; gap: 6px; }
-.ng-controls button, .ng-card button { font: inherit; font-size: 12px; color: var(--text-normal, #dadada); background: var(--interactive-normal, #363636); border: 1px solid var(--background-modifier-border, #363636); border-radius: var(--button-radius, 6px); padding: 5px 11px; cursor: pointer; box-shadow: none; }
-.ng-controls button:hover, .ng-card button:hover { background: var(--interactive-hover, #3f3f3f); }
+.ng-legend-row i { flex: none; width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
+.ng-dark .ng-legend-row i { box-shadow: 0 0 8px currentColor; }
+.ng-legend-row span:not(.ng-legend-count) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ng-legend-count { color: var(--text-muted, #a3a3a3); opacity: 0.75; font-variant-numeric: tabular-nums; }
+.ng-controls, .ng-card, .ng-panel { background: var(--ng-surface); border: 1px solid var(--ng-line); -webkit-backdrop-filter: blur(18px) saturate(1.2); backdrop-filter: blur(18px) saturate(1.2); }
+/* Une seule barre pour les actions de la vue. */
+.ng-controls { position: absolute; right: 16px; top: 14px; display: flex; gap: 2px; padding: 3px; border-radius: 11px; }
+.ng-root .ng-controls button { height: 28px; font: inherit; font-size: 12px; line-height: 1; color: var(--text-muted, #a3a3a3); background: none; border: 0; border-radius: 8px; padding: 0 11px; cursor: pointer; box-shadow: none; transition: color .15s, background .15s; }
+.ng-root .ng-controls button:hover, .ng-root .ng-controls button[aria-expanded="true"] { color: var(--text-normal, #dadada); background: var(--ng-hover); }
+.ng-root .ng-card button { height: 30px; font: inherit; font-size: 12px; line-height: 1; color: var(--text-normal, #dadada); background: var(--ng-hover); border: 0; border-radius: 8px; padding: 0 12px; cursor: pointer; box-shadow: none; }
+.ng-root .ng-card button:hover { background: var(--interactive-hover, #3f3f3f); }
 .is-mobile .ng-root .ng-controls, .ng-root.ng-mobile .ng-controls { display: none; }
 .is-mobile .ng-root .ng-legend, .ng-root.ng-mobile .ng-legend { bottom: 96px; }
 /* Mobile : légende resserrée (jauge, titre et lignes plus serrés) pour libérer de la place au graphe. */
@@ -44,15 +56,15 @@
 .ng-dimswitch button.ng-on { color: var(--text-normal, #dadada); background: var(--interactive-normal, #363636); }
 .is-mobile .ng-root .ng-dimswitch, .ng-root.ng-mobile .ng-dimswitch { display: flex; }
 .is-mobile .ng-root .ng-head, .ng-root.ng-mobile .ng-head { right: 120px; }
-.ng-narrow .ng-controls { top: 66px; left: 20px; right: 12px; flex-wrap: wrap; }
+.ng-narrow .ng-controls { top: 66px; left: 17px; right: auto; max-width: calc(100% - 29px); flex-wrap: wrap; }
 .ng-archives span { white-space: pre; }
 .ng-narrow .ng-archives .ng-archives-verb { display: none; }
 .ng-narrow .ng-archives span:last-child { display: inline-block; }
 .ng-narrow .ng-archives span:last-child::first-letter { text-transform: uppercase; }
-.ng-controls button.ng-archives.ng-on { border-color: var(--text-muted, #a3a3a3); }
+.ng-root .ng-controls button.ng-archives.ng-on { color: var(--text-normal, #dadada); background: var(--ng-hover); }
 .ng-narrow .ng-card { left: 16px; right: 16px; max-width: none; }
-.ng-folder-title { position: absolute; right: 20px; top: 54px; max-width: 45%; display: flex; justify-content: flex-end; }
-.ng-narrow .ng-folder-title { top: 104px; }
+.ng-folder-title { position: absolute; right: 20px; top: 64px; max-width: 45%; display: flex; justify-content: flex-end; }
+.ng-narrow .ng-folder-title { top: 114px; }
 .is-mobile .ng-root .ng-folder-title, .ng-root.ng-mobile .ng-folder-title { top: 62px; }
 .ng-root .ng-folder-title .ng-folder-title-text { display: flex; flex-direction: column; align-items: flex-end; max-width: 100%; height: auto; margin: 0; padding: 2px 0; font: inherit; font-size: 26px; font-weight: 700; letter-spacing: -0.01em; line-height: 1.15; color: var(--text-normal, #f2f2f2); background: none; border: 0; box-shadow: none; cursor: pointer; text-align: right; text-shadow: 0 0 8px var(--background-primary, #1e1e1e); transform-origin: top left; transition: transform .45s cubic-bezier(.2,.8,.2,1), opacity .45s ease; }
 .ng-root .ng-folder-title .ng-folder-title-name { display: block; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -64,14 +76,14 @@
 .ng-root .ng-folder-title .ng-folder-title-text.ng-enter { animation: ng-title-in .35s ease-out; }
 @keyframes ng-title-in { from { opacity: 0; transform: translateX(12px); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { .ng-root .ng-folder-title .ng-folder-title-text { transition: none; animation: none; } }
-.ng-card { position: absolute; right: 16px; bottom: 16px; max-width: 260px; padding: 12px 14px; border-radius: 10px; background: var(--background-secondary, #262626); border: 1px solid var(--background-modifier-border, #363636); opacity: 0; transform: translateY(6px); transition: opacity .2s, transform .2s; pointer-events: none; }
+.ng-card { position: absolute; right: 16px; bottom: 16px; max-width: 260px; padding: 14px 16px; border-radius: 12px; opacity: 0; transform: translateY(6px); transition: opacity .2s, transform .2s; pointer-events: none; }
 .ng-card.ng-show { opacity: 1; transform: none; pointer-events: auto; }
 .ng-card-title { font-size: 14px; font-weight: 600; margin-bottom: 4px; color: var(--text-normal, #dadada); }
 .ng-card-path { font-size: 11px; color: var(--text-muted, #a3a3a3); margin-bottom: 2px; word-break: break-all; }
 .ng-card button { margin-top: 10px; }
-.ng-panel { position: absolute; right: 16px; top: 54px; width: 340px; max-height: calc(100% - 66px); display: flex; flex-direction: column; border-radius: 10px; background: var(--background-secondary, #242424); border: 1px solid var(--background-modifier-border, #363636); box-shadow: 0 8px 30px rgba(0,0,0,0.35); opacity: 0; visibility: hidden; transform: translateY(-6px); transition: opacity .18s, transform .18s, visibility 0s linear .18s; pointer-events: none; z-index: 5; }
+.ng-panel { position: absolute; right: 16px; top: 60px; width: 340px; max-height: calc(100% - 72px); display: flex; flex-direction: column; border-radius: 12px; box-shadow: 0 12px 40px rgba(0,0,0,0.4); opacity: 0; visibility: hidden; transform: translateY(-6px); transition: opacity .18s, transform .18s, visibility 0s linear .18s; pointer-events: none; z-index: 5; }
 .ng-panel.ng-show { opacity: 1; visibility: visible; transform: none; pointer-events: auto; transition: opacity .18s, transform .18s, visibility 0s; }
-.ng-panel-head { flex: none; display: flex; align-items: center; justify-content: space-between; min-height: 40px; padding: 0 4px 0 14px; border-bottom: 1px solid var(--background-modifier-border, #363636); }
+.ng-panel-head { flex: none; display: flex; align-items: center; justify-content: space-between; min-height: 40px; padding: 0 4px 0 14px; border-bottom: 1px solid var(--ng-line); }
 .ng-root .ng-panel-title { margin: 0; font-size: 14px; font-weight: 600; line-height: 1; color: var(--text-normal, #dadada); }
 .ng-root .ng-panel-close { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; padding: 0; font: inherit; font-size: 20px; line-height: 1; color: var(--text-normal, #dadada); background: none; border: 0; border-radius: 6px; cursor: pointer; box-shadow: none; }
 .ng-root .ng-panel-close span { display: block; line-height: 1; transform: translateY(-1px); }
@@ -168,7 +180,24 @@
 }
 
 .graphe-coffre-content { padding: 0 !important; overflow: hidden; position: relative; }
-.graphe-coffre-stage { position: absolute; inset: 0; }
+.graphe-coffre-stage { position: absolute; inset: 0; outline: none; }
+/* Page ouverte par-dessus le graphe : elle s'avance à peine, comme posée devant lui. */
+.graphe-page-entree .view-content, .graphe-page-entree .view-header { animation: graphe-page-entree .24s cubic-bezier(.2, .8, .2, 1); }
+@keyframes graphe-page-entree { from { opacity: 0; transform: scale(.985); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .graphe-page-entree .view-content, .graphe-page-entree .view-header { animation: none; } }
+/* Page d'un fichier qui n'est pas une note, ou d'un dossier sans note : mêmes largeur, marges et titre qu'une note. */
+.graphe-page { overflow-y: auto; padding: var(--file-margins, 32px); }
+.graphe-page-feuille { max-width: var(--file-line-width, 700px); margin: 0 auto; }
+.graphe-page-type { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: var(--font-ui-small, 13px); color: var(--text-muted); }
+.graphe-page-chemin { color: var(--text-faint); }
+.graphe-page-feuille .graphe-page-titre { margin: 6px 0 0; font-family: var(--inline-title-font, inherit); font-size: var(--inline-title-size, 1.8em); font-weight: var(--inline-title-weight, 700); line-height: var(--inline-title-line-height, 1.2); color: var(--inline-title-color, var(--text-normal)); overflow-wrap: anywhere; }
+.graphe-page-resume { margin: 12px 0 0; color: var(--text-muted); line-height: var(--line-height-normal, 1.5); }
+.graphe-page-feuille .graphe-page-ouvrir { margin-top: 20px; }
+.graphe-page-image { display: block; max-width: 100%; max-height: 70vh; margin-top: 24px; border-radius: var(--radius-m, 8px); }
+.graphe-page-liste { display: flex; flex-direction: column; margin: 20px -10px 0; }
+.graphe-page-liste .graphe-page-ligne { display: flex; align-items: center; justify-content: flex-start; gap: 10px; width: 100%; height: auto; min-height: 34px; padding: 6px 10px; font-size: var(--font-text-size, 16px); text-align: left; white-space: normal; overflow-wrap: anywhere; color: var(--text-normal); background: none; border: 0; border-radius: var(--radius-s, 4px); box-shadow: none; cursor: pointer; }
+.graphe-page-liste .graphe-page-ligne:hover { background: var(--background-modifier-hover); }
+.graphe-page-icone { display: inline-flex; flex: none; color: var(--text-muted); }
 /* Mobile, graphe affiché : en-tête et zone de statut de la couleur du fond du graphe. */
 body.is-mobile.graphe-coffre-chrome,
 body.is-mobile.graphe-coffre-chrome .app-container,

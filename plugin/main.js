@@ -96,16 +96,20 @@ const NeuronGraph = (function () {
     darken: 0,
     curvature: 0.15,
     wave: 0.15,
-    linkOpacity: 0.1,
-    // Liaisons entre pages et fichiers (propriétés, liens, PDF et images) : visibles dans la vue
-    // d'ensemble, plus claires que les liens d'arborescence (11 décembre 2026).
-    pageLinks: 0.8,
+    // Liaisons blanches (24 décembre 2026) : arborescence discrète, liaisons entre pages et fichiers
+    // (propriétés, liens, PDF et images) plus présentes.
+    linkOpacity: 0.3,
+    pageLinks: 0.4,
+    // Petites lumières blanches qui vont d'une page à celle qu'elle cite (celle qui a le rétrolien).
+    lights: 0.8,
     nodeSize: 0.4,
     spacing: 0.9,
     // Répulsion hiérarchique (0 à 1, 0 = forme compacte) : écarte chaque élément de son dossier
     // parent (sous-dossiers 3 fois plus loin à 100 %, fichiers 2 fois).
     hierarchy: 0.3,
     rotation: 0.1,
+    // Léger halo rouge et orange autour du graphe.
+    halo: 0.5,
     dust: 1,
     sphere: true,
     sphereGap: 0.6,
@@ -130,7 +134,8 @@ const NeuronGraph = (function () {
         { key: "curvature", label: "Courbure", type: "slider", min: 0, max: 1, step: 0.05 },
         { key: "wave", label: "Ondulation", type: "slider", min: 0, max: 1, step: 0.05 },
         { key: "linkOpacity", label: "Opacité", type: "slider", min: 0.1, max: 1, step: 0.05 },
-        { key: "pageLinks", label: "Liaisons entre pages", type: "slider", min: 0, max: 1, step: 0.05 }
+        { key: "pageLinks", label: "Liaisons entre pages", type: "slider", min: 0, max: 1, step: 0.05 },
+        { key: "lights", label: "Lumières", type: "slider", min: 0, max: 1, step: 0.05 }
       ]
     },
     {
@@ -152,6 +157,7 @@ const NeuronGraph = (function () {
     {
       section: "Univers",
       items: [
+        { key: "halo", label: "Halo rouge et orange", type: "slider", min: 0, max: 1, step: 0.05 },
         { key: "dust", label: "Poussière", type: "slider", min: 0, max: 1, step: 0.05 },
         { key: "sphere", label: "Sphère de poussière", type: "toggle" },
         { key: "sphereGap", label: "Distance de la sphère", type: "slider", min: 0.02, max: 1.5, step: 0.02 },
@@ -193,6 +199,8 @@ const NeuronGraph = (function () {
   const NUM_MAX_PX = 48;
   const NUM_MIN_PX = 9;
   const NUM_BASE_PX = 32;
+  // Distance de caméra d'un graphe compact (rayon 1). Un graphe plus étendu recule d'autant sa vue de
+  // départ, pour y tenir en entier : voir computeHome.
   const NUM_REF_DEPTH = 2.35;
   // Zoom le plus proche permis (distance de caméra) : ×7,8 par rapport à la vue de départ, pour
   // atteindre le haut du graphique d'apparition des noms (×8).
@@ -344,25 +352,16 @@ const NeuronGraph = (function () {
         nodes[b].degree++;
       }
     }
-    // Groupe = dossier de premier niveau.
+    // Groupe = dossier de premier niveau. Un fichier posé à la racine du coffre n'a pas de groupe
+    // (point neutre) : la racine n'est ni un point du graphe, ni une ligne de la légende.
     const topFolders = nodes.filter((n) => n.kind === "folder" && n.parent === rootIndex).map((n) => n.path);
     topFolders.sort();
     const groupIndex = new Map(topFolders.map((p, i) => [p, i]));
-    const looseGroup = topFolders.length;
-    let hasLoose = false;
     for (const n of nodes) {
-      if (n.kind === "root") continue;
-      const top = n.path.split("/")[0];
-      if (n.kind !== "folder" && !n.path.includes("/")) {
-        n.group = looseGroup;
-        hasLoose = true;
-      } else {
-        n.group = groupIndex.has(top) ? groupIndex.get(top) : looseGroup;
-      }
+      const top = groupIndex.get(n.path.split("/")[0]);
+      if (n.kind === "folder" || n.path.includes("/")) n.group = top === undefined ? -1 : top;
     }
-    const groups = topFolders.map((p) => ({ name: p }));
-    if (hasLoose) groups.push({ name: "Racine" });
-    return { nodes, edges, groups };
+    return { nodes, edges, groups: topFolders.map((p) => ({ name: p })) };
   }
 
   // ---------------------------------------------------------------------------
@@ -633,6 +632,7 @@ uniform float uMotion;
 uniform float uWave;
 uniform float uFlat;
 uniform float uDim;
+uniform float uBoost;
 uniform float uFadeNear;
 uniform float uFadeFar;
 varying vec4 vColor;
@@ -644,7 +644,7 @@ void main() {
   vec4 vp = uView * vec4(p, 1.0);
   gl_Position = uProj * vp;
   float fade = clamp((-vp.z - uFadeNear) / (uFadeFar - uFadeNear), 0.0, 1.0);
-  float a = aColor.a * mix(1.0, 0.28, fade) * mix(uDim, 1.0, aHi);
+  float a = min(0.9, aColor.a * mix(1.0, 0.28, fade) * mix(uDim, uBoost, aHi));
   vColor = vec4(aColor.rgb * a, a);
 }`;
   const LINE_FS = `
@@ -702,6 +702,110 @@ void main() {
   float a = (1.0 - smoothstep(0.55, 1.0, r2)) * vColor.a;
   gl_FragColor = vec4(vColor.rgb * a, a);
 }`;
+  // Points du graphe : disque à bord net, à la couleur exacte de la légende.
+  const NODE_FS = `
+precision mediump float;
+varying vec4 vColor;
+void main() {
+  vec2 d = gl_PointCoord - vec2(0.5);
+  float r2 = dot(d, d) * 4.0;
+  if (r2 > 1.0) discard;
+  float a = (1.0 - smoothstep(0.8, 1.0, r2)) * vColor.a;
+  gl_FragColor = vec4(vColor.rgb * a, a);
+}`;
+  // Lueur autour des points, sur fond sombre.
+  const HALO_FS = `
+precision mediump float;
+varying vec4 vColor;
+void main() {
+  vec2 d = gl_PointCoord - vec2(0.5);
+  float r2 = dot(d, d) * 4.0;
+  if (r2 > 1.0) discard;
+  float a = pow(1.0 - r2, 3.0) * vColor.a * 0.3;
+  gl_FragColor = vec4(vColor.rgb * a, a);
+}`;
+
+  // Halo rouge et orange : une couronne douce autour du graphe, plus faible en son centre pour que les
+  // points restent lisibles. Un grain très fin évite les bandes de couleur sur fond noir.
+  const CORONA_VS = `
+attribute vec2 aXY;
+void main() { gl_Position = vec4(aXY, 0.0, 1.0); }`;
+  const CORONA_FS = `
+precision highp float;
+uniform vec2 uCenter;
+uniform float uRadius;
+uniform float uAmp;
+uniform float uTurn;
+void main() {
+  vec2 p = (gl_FragCoord.xy - uCenter) / uRadius;
+  float d = length(p);
+  float side = 0.5 + 0.5 * sin(atan(p.y, p.x) + uTurn);
+  float ring = exp(-pow((d - 0.92) / 0.42, 2.0)) * (0.55 + 0.45 * sin(atan(p.y, p.x) * 2.0 - uTurn * 0.6));
+  float core = exp(-d * d * 1.5);
+  vec3 tint = mix(vec3(0.843, 0.216, 0.059), vec3(1.0, 0.45, 0.07), side);
+  float grain = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5;
+  float a = max(0.0, (0.62 * ring + 0.38 * core) * uAmp + grain * 0.008 * step(0.004, uAmp));
+  gl_FragColor = vec4(tint * a, a);
+}`;
+
+  // Lumières des rétroliens : chaque point suit la courbe de sa liaison, avec la même ondulation.
+  // aRun = [départ dans le cycle, vitesse, retard sur la tête, rang dans la traînée (1 = tête, 0 = fin)].
+  const LIGHT_VS = `
+attribute vec3 aP0;
+attribute vec3 aC1;
+attribute vec3 aC2;
+attribute vec3 aP1;
+attribute vec3 aW1;
+attribute vec4 aW2;
+attribute vec4 aRun;
+attribute float aHi;
+uniform mat4 uProj;
+uniform mat4 uView;
+uniform float uTime;
+uniform float uClock;
+uniform float uMotion;
+uniform float uWave;
+uniform float uFlat;
+uniform float uDim;
+uniform float uPx;
+uniform float uAmp;
+uniform float uDuty;
+uniform float uTrail;
+uniform float uFadeNear;
+uniform float uFadeFar;
+varying float vA;
+void main() {
+  // La lumière parcourt sa liaison pendant une part du cycle (uDuty), puis attend.
+  float t = fract(aRun.x + uClock * aRun.y) / uDuty - aRun.z * uTrail;
+  float on = step(0.0, t) * step(t, 1.0);
+  t = clamp(t, 0.0, 1.0);
+  float m = 1.0 - t;
+  vec3 p = m * m * m * aP0 + 3.0 * m * m * t * aC1 + 3.0 * m * t * t * aC2 + t * t * t * aP1;
+  vec3 wave = aW1 * sin(uTime * 1.7 + t * 7.0 + aW2.w) + aW2.xyz * cos(uTime * 1.2 + t * 5.0 + aW2.w * 1.7);
+  p += wave * sin(3.14159 * t) * uMotion * uWave;
+  p.z *= (1.0 - uFlat);
+  vec4 vp = uView * vec4(p, 1.0);
+  gl_Position = uProj * vp;
+  float tail = aRun.w;
+  gl_PointSize = clamp(uPx * mix(0.4, 1.0, tail) / max(0.2, -vp.z), 2.0, 64.0);
+  float fade = clamp((-vp.z - uFadeNear) / (uFadeFar - uFadeNear), 0.0, 1.0);
+  float ends = smoothstep(0.0, 0.06, t) * (1.0 - smoothstep(0.94, 1.0, t));
+  vA = on * ends * uAmp * tail * tail * mix(1.0, 0.35, fade) * mix(uDim * uDim, 1.0, aHi);
+}`;
+  const LIGHT_FS = `
+precision mediump float;
+uniform vec3 uTint;
+varying float vA;
+void main() {
+  if (vA < 0.004) discard;
+  vec2 d = gl_PointCoord - vec2(0.5);
+  float r2 = dot(d, d) * 4.0;
+  if (r2 > 1.0) discard;
+  float a = (0.8 * (1.0 - smoothstep(0.05, 0.22, r2)) + 0.45 * pow(1.0 - r2, 3.0)) * vA;
+  gl_FragColor = vec4(uTint * a, a);
+}`;
+  const LIGHT_TRAIL = 12;
+  const LIGHT_TRAIL_LENGTH = 0.09;
 
   function compile(gl, type, src) {
     const s = gl.createShader(type);
@@ -742,6 +846,8 @@ void main() {
     return { fields: out, stride: offset };
   }
   const LINE_LAYOUT = makeLayout([["aPos", 3], ["aW1", 3], ["aW2", 3], ["aS", 1], ["aPhase", 1], ["aTail", 1], ["aColor", 4]]);
+  const LIGHT_LAYOUT = makeLayout([["aP0", 3], ["aC1", 3], ["aC2", 3], ["aP1", 3], ["aW1", 3], ["aW2", 4], ["aRun", 4]]);
+  const CORONA_LAYOUT = makeLayout([["aXY", 2]]);
   const POINT_LAYOUT = makeLayout([["aPos", 3], ["aColor", 4], ["aSize", 1], ["aPhase", 1]]);
 
   // ---------------------------------------------------------------------------
@@ -782,6 +888,8 @@ void main() {
     const w2 = [v[0] * amp * 0.7, v[1] * amp * 0.7, v[2] * amp * 0.7];
     const phase = rnd() * Math.PI * 2;
     const seg = opt.segments;
+    // Un long filament s'estompe en son milieu : il part nettement de ses deux points sans voiler le centre.
+    const mid = 1 - 0.75 * Math.min(1, Math.max(0, (len - 0.35) / 1.6));
     let prev = null;
     for (let i = 0; i <= seg; i++) {
       const t = i / seg;
@@ -789,7 +897,7 @@ void main() {
       const ca = opt.colorA;
       const cb = opt.colorB;
       const col = [ca[0] + (cb[0] - ca[0]) * t, ca[1] + (cb[1] - ca[1]) * t, ca[2] + (cb[2] - ca[2]) * t];
-      const alpha = opt.alpha * (opt.tail ? Math.pow(1 - t, 1.4) : 1);
+      const alpha = opt.alpha * (opt.tail ? Math.pow(1 - t, 1.4) : mid + (1 - mid) * Math.pow(Math.abs(2 * t - 1), 1.5));
       const vert = [p[0], p[1], p[2], w1[0], w1[1], w1[2], w2[0], w2[1], w2[2], t, phase, opt.tail ? 1 : 0, col[0], col[1], col[2], alpha];
       if (prev) {
         out.push(...prev, ...vert);
@@ -797,6 +905,7 @@ void main() {
       }
       prev = vert;
     }
+    return { c1, c2, w1, w2, phase, len };
   }
 
   // ---------------------------------------------------------------------------
@@ -826,6 +935,15 @@ void main() {
     }
     const lineProg = program(gl, LINE_VS, LINE_FS);
     const pointProg = program(gl, POINT_VS, POINT_FS);
+    const nodeProg = program(gl, POINT_VS, NODE_FS);
+    const haloProg = program(gl, POINT_VS, HALO_FS);
+    const lightProg = program(gl, LIGHT_VS, LIGHT_FS);
+    const coronaProg = program(gl, CORONA_VS, CORONA_FS);
+    const lightBuf = gl.createBuffer();
+    const lightHiBuf = gl.createBuffer();
+    const coronaBuf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, coronaBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
     const lineBuf = gl.createBuffer();
     const lineHiBuf = gl.createBuffer();
     const nodeBuf = gl.createBuffer();
@@ -843,6 +961,10 @@ void main() {
       layout: null,
       lineCount: 0,
       lineHiKeys: null,
+      lightCount: 0,
+      lightHiKeys: null,
+      // Horloge des lumières : elle s'arrête avec « Figer ».
+      clock: 0,
       nodeCount: 0,
       starCount: 0,
       neighbors: null,
@@ -855,11 +977,14 @@ void main() {
       titleKey: null,
       distanceGoal: null,
       distanceBeforeFocus: null,
+      distanceBeforeSelect: null,
       hover: -1,
       yaw: 0.6,
       pitch: 0.32,
       pitchGoal: null,
-      distance: 2.35,
+      distance: NUM_REF_DEPTH,
+      home: NUM_REF_DEPTH,
+      unit: 1,
       target: [0, 0, 0],
       targetGoal: [0, 0, 0],
       flat: 0,
@@ -868,6 +993,8 @@ void main() {
       motionGoal: 1,
       dim: 1,
       dimGoal: 1,
+      boost: 1,
+      boostGoal: 1,
       autoRotate: true,
       lastInteraction: 0,
       time: 0,
@@ -886,11 +1013,13 @@ void main() {
       const N = nextGraph.nodes.length;
       state.neighbors = Array.from({ length: N }, () => new Set());
       for (const e of nextGraph.edges) {
+        if (nextGraph.nodes[e.source].kind === "root") continue;
         state.neighbors[e.source].add(e.target);
         state.neighbors[e.target].add(e.source);
       }
       state.layout = layoutGraph(nextGraph, opts.seed, state.settings.spacing, state.settings.hierarchy);
       computeAnchors();
+      computeHome();
       state.selected = -1;
       state.focusGroup = -1;
       state.focusSet = null;
@@ -899,9 +1028,31 @@ void main() {
       state.focusShow = null;
       state.distanceGoal = null;
       state.distanceBeforeFocus = null;
+      state.distanceBeforeSelect = null;
       buildGeometry();
       buildLabels();
       renderHud();
+    }
+
+    // Vue de départ : la distance où tous les points tiennent dans la vue (un point très isolé, à lui
+    // seul, n'éloigne pas la caméra de plus de 20 %). « unit » vaut 1 pour un graphe
+    // compact et grandit avec lui : noms, points et profondeur gardent leur aspect à la vue de départ.
+    function computeHome() {
+      const P = state.layout.positions;
+      const radii = [];
+      for (let i = 1; i < P.length / 3; i++) radii.push(Math.hypot(P[i * 3], P[i * 3 + 1], P[i * 3 + 2]));
+      radii.sort((a, b) => a - b);
+      const last = radii.length - 1;
+      const reach = last < 0 ? 1 : Math.min(radii[last], 1.2 * radii[Math.floor(last * 0.97)]);
+      const before = state.home;
+      state.home = NUM_REF_DEPTH * Math.min(6, Math.max(1, reach));
+      state.unit = state.home / NUM_REF_DEPTH;
+      // Déjà en vue d'ensemble (ou premier affichage) : la caméra suit la nouvelle étendue.
+      const goal = state.distanceGoal != null ? state.distanceGoal : state.distance;
+      if (Math.abs(goal - before) < 0.01) {
+        if (state.time) state.distanceGoal = state.home;
+        else state.distance = state.home;
+      }
     }
 
     function resolveTheme() {
@@ -936,28 +1087,50 @@ void main() {
 
       const lines = [];
       const hiKeys = [];
+      const lights = [];
+      const lightKeys = [];
+      const lightRnd = mulberry32(((opts.seed || 1) ^ 0x51f15eed) >>> 0);
       const opacity = S.linkOpacity / 0.6;
-      // Liaisons entre pages et fichiers : couleur éclaircie vers celle du texte, opacité propre
-      // (réglage « Liaisons entre pages »), pour ressortir parmi les liens d'arborescence dans la
-      // vue d'ensemble, sans devoir cliquer sur un fichier.
-      const lighten = (c) => c.map((x, j) => x + (state.theme.text[j] - x) * 0.45);
+      // Toutes les liaisons sont blanches (couleur du texte sur un fond clair), la couleur est réservée
+      // aux points. Les liaisons entre pages et fichiers ont leur propre opacité (« Liaisons entre pages »).
+      const white = state.theme.light ? state.theme.text : [1, 1, 1];
       g.edges.forEach((e, k) => {
         const isLink = e.kind === "link";
         const target = g.nodes[e.target];
         if (isLink && S.pageLinks <= 0) return;
-        pushCurve(lines, hiKeys, posOf(e.source), posOf(e.target), {
+        // La racine n'est pas dessinée, ses liaisons vers les dossiers de premier niveau non plus.
+        if (g.nodes[e.source].kind === "root") return;
+        // Une page très reliée (« Article »…) ne devient pas une tache blanche : plus elle a de
+        // liaisons, plus chacune est fine. Sélectionnée, elles ressortent toutes (uBoost).
+        const hub = isLink ? Math.max(g.nodes[e.source].degree, g.nodes[e.target].degree) : 0;
+        const calm = hub > 10 ? Math.sqrt(10 / hub) : 1;
+        const p0 = posOf(e.source);
+        const p1 = posOf(e.target);
+        const curve = pushCurve(lines, hiKeys, p0, p1, {
           rnd,
           bend: (isLink ? 0.28 : 0.18) * S.curvature * 1.2,
           sCurve: isLink ? 1.0 : 0.6,
           wiggle: isLink ? 0.035 : 0.045,
           segments: isLink ? 28 : 18,
-          colorA: isLink ? lighten(colors[e.source]) : colors[e.source],
-          colorB: isLink ? lighten(colors[e.target]) : colors[e.target],
-          alpha: isLink ? S.pageLinks : Math.min(1, (target.kind === "folder" ? 0.5 : 0.34) * opacity),
+          colorA: white,
+          colorB: white,
+          alpha: isLink ? S.pageLinks * calm : Math.min(1, (target.kind === "folder" ? 0.5 : 0.34) * opacity),
           tail: false,
           hiKey: k
         });
+        if (!isLink) return;
+        // De la page qui cite vers la page citée : une lumière et sa courte traînée.
+        const start = lightRnd();
+        const speed = (0.03 + lightRnd() * 0.02) / Math.max(0.7, Math.sqrt(curve.len));
+        for (let j = LIGHT_TRAIL - 1; j >= 0; j--) {
+          lights.push(...p0, ...curve.c1, ...curve.c2, ...p1, ...curve.w1, ...curve.w2, curve.phase, start, speed, (j / LIGHT_TRAIL) * (LIGHT_TRAIL_LENGTH / Math.max(0.3, curve.len)), 1 - j / LIGHT_TRAIL);
+          lightKeys.push(k);
+        }
       });
+      state.lightCount = lightKeys.length;
+      state.lightHiKeys = Int32Array.from(lightKeys);
+      gl.bindBuffer(gl.ARRAY_BUFFER, lightBuf);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(lights), gl.STATIC_DRAW);
       state.lineCount = lines.length / LINE_LAYOUT.stride;
       state.lineHiKeys = Int32Array.from(hiKeys);
       gl.bindBuffer(gl.ARRAY_BUFFER, lineBuf);
@@ -1051,23 +1224,18 @@ void main() {
       }
       gl.bindBuffer(gl.ARRAY_BUFFER, nodeHiBuf);
       gl.bufferData(gl.ARRAY_BUFFER, nodeHi, gl.DYNAMIC_DRAW);
-      const keys = state.lineHiKeys;
-      const lineHi = new Float32Array(keys.length);
-      const E = state.graph.edges.length;
-      for (let i = 0; i < keys.length; i++) {
-        const k = keys[i];
-        if (focus) {
-          const e = k < E ? state.graph.edges[k] : null;
-          lineHi[i] = e && keep.has(e.source) && keep.has(e.target) ? 1 : 0;
-        } else if (sel < 0) lineHi[i] = 1;
-        else if (k < E) {
-          const e = state.graph.edges[k];
-          lineHi[i] = e.source === sel || e.target === sel ? 1 : 0;
-        } else lineHi[i] = keep.has(k - E) ? 1 : 0;
+      // Liaisons (et leurs lumières) en avant : dans un dossier ouvert, entre deux points en clair ;
+      // autour d'une sélection, celles qui la touchent.
+      const edgeHi = state.graph.edges.map((e) => {
+        if (focus) return keep.has(e.source) && keep.has(e.target) ? 1 : 0;
+        return sel < 0 || e.source === sel || e.target === sel ? 1 : 0;
+      });
+      for (const [buf, keys] of [[lineHiBuf, state.lineHiKeys], [lightHiBuf, state.lightHiKeys]]) {
+        gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+        gl.bufferData(gl.ARRAY_BUFFER, Float32Array.from(keys, (k) => edgeHi[k]), gl.DYNAMIC_DRAW);
       }
-      gl.bindBuffer(gl.ARRAY_BUFFER, lineHiBuf);
-      gl.bufferData(gl.ARRAY_BUFFER, lineHi, gl.DYNAMIC_DRAW);
       state.dimGoal = focus ? 0.12 : sel < 0 ? 1 : 0.1;
+      state.boostGoal = focus ? 2.5 : sel < 0 ? 1 : 5;
       syncLegendFocus();
       syncFolderTitle();
     }
@@ -1079,7 +1247,7 @@ void main() {
       const box = state.folderTitleEl;
       if (!box) return;
       const fi = state.focusSet ? state.focusAnchor : -1;
-      const label = fi >= 0 ? state.graph.nodes[fi].label : state.focusSet ? "Racine" : "";
+      const label = fi >= 0 ? state.graph.nodes[fi].label : "";
       const key = state.focusSet ? state.focusKey : null;
       if (key === state.titleKey) return;
       state.titleKey = key;
@@ -1171,8 +1339,16 @@ void main() {
       labelWidthEm[i] = w;
       return w;
     }
+    // Nom repoussé loin de son point : un trait fin les relie.
+    let leaders = null;
     function buildLabels() {
       labelsLayer.textContent = "";
+      const svg = doc.createElementNS("http://www.w3.org/2000/svg", "svg");
+      svg.setAttribute("class", "ng-leaders");
+      svg.setAttribute("aria-hidden", "true");
+      leaders = doc.createElementNS("http://www.w3.org/2000/svg", "path");
+      svg.appendChild(leaders);
+      labelsLayer.appendChild(svg);
       labelWidthEm = [];
       labelOff = [];
       labelEls = state.graph.nodes.map((n, i) => {
@@ -1236,13 +1412,13 @@ void main() {
     // - survol et sélection : toujours nommés.
     function labelVisible(i) {
       const n = state.graph.nodes[i];
+      if (n.kind === "root") return false;
       if (state.selected >= 0) return i === state.selected || state.neighbors[state.selected].has(i);
       if (i === state.hover) return true;
       if (state.settings.labels === "aucune") return false;
       if (state.focusSet) {
         if (state.focusShow) return i !== state.focusAnchor && state.focusShow.has(i);
-        // « Racine » de la légende : notes posées à la racine, nommées si elles sont peu nombreuses.
-        return inFocus(i) && (state.focusCount || 0) <= 12;
+        return false;
       }
       return n.kind === "folder" && n.parent === 0;
     }
@@ -1295,11 +1471,14 @@ void main() {
         row.className = "ng-legend-row";
         row.setAttribute("role", "button");
         row.setAttribute("tabindex", "0");
-        row.title = grp.name === "Racine" ? "Notes et fichiers à la racine du coffre" : `Dossier « ${grp.name} »`;
+        row.title = `Dossier « ${grp.name} »`;
         const dot = doc.createElement("i");
         const name = doc.createElement("span");
         name.textContent = grp.name;
-        row.append(dot, name);
+        const count = doc.createElement("span");
+        count.className = "ng-legend-count";
+        count.textContent = String(counts[gi]);
+        row.append(dot, name, count);
         // Clic ou toucher : focus sur le dossier ; second clic : retour à la vue d'ensemble.
         row.addEventListener("click", (ev) => {
           ev.stopPropagation();
@@ -1420,9 +1599,10 @@ void main() {
     // Focus : caméra centrée et rapprochée sur un ensemble de nœuds, le reste atténué. null annule.
     // show : nœuds laissés en clair (première couche du dossier) ; sinon tout l'ensemble.
     function setFocus(key, set, group, anchor, show) {
-      const b = set && set.size ? boundsOf(set) : null;
+      const b = set && set.size ? boundsOf(show && show.size > 1 ? show : set) : null;
       if (key && !b) return false;
-      if (b && !state.focusSet) state.distanceBeforeFocus = state.distanceGoal != null ? state.distanceGoal : state.distance;
+      if (b && !state.focusSet) state.distanceBeforeFocus = state.distanceBeforeSelect || (state.distanceGoal != null ? state.distanceGoal : state.distance);
+      state.distanceBeforeSelect = null;
       state.focusKey = b ? key : null;
       state.focusSet = b ? set : null;
       state.focusGroup = b ? group : -1;
@@ -1430,12 +1610,11 @@ void main() {
       state.focusShow = b && show ? show : null;
       state.selected = -1;
       if (b) {
-        state.focusCount = b.count;
         state.targetGoal = b.center.slice();
-        state.distanceGoal = Math.min(4, Math.max(0.9, b.radius * 2.6 + 0.35));
+        state.distanceGoal = Math.min(4 * state.unit, Math.max(0.9, b.radius * 2.6 + 0.35));
       } else {
         state.targetGoal = [0, 0, 0];
-        state.distanceGoal = state.distanceBeforeFocus || 2.35;
+        state.distanceGoal = state.distanceBeforeFocus || state.home;
         state.distanceBeforeFocus = null;
       }
       updateHighlight();
@@ -1443,16 +1622,12 @@ void main() {
       poke();
       return true;
     }
-    // Focus sur un groupe de la légende (dossier de premier niveau ou « Racine »). -1 annule.
+    // Focus sur un groupe de la légende (dossier de premier niveau). -1 annule.
     function focusGroup(gi) {
       const nodes = state.graph.nodes;
       if (!(gi >= 0 && gi < state.graph.groups.length)) return setFocus(null);
-      // Groupe d'un dossier de premier niveau : même ouverture qu'un clic sur ce dossier.
-      const top = nodes.findIndex((n) => n.kind === "folder" && n.parent === 0 && n.group === gi);
-      if (top >= 0) return openFolder(top);
-      const set = new Set();
-      for (let i = 0; i < nodes.length; i++) if (nodes[i].group === gi) set.add(i);
-      return setFocus(`group:${gi}`, set, gi, -1);
+      // Même ouverture qu'un clic sur ce dossier de premier niveau.
+      return openFolder(nodes.findIndex((n) => n.kind === "folder" && n.parent === 0 && n.group === gi));
     }
     // Ouvre un dossier : la caméra cadre tout son contenu (comme avant), mais seule sa première
     // couche reste en clair et nommée : lui-même et tout son contenu direct (dossiers et
@@ -1536,7 +1711,10 @@ void main() {
     function paintLegend() {
       const sw = state.legendSwatches || [];
       const G = state.graph.groups.length;
-      for (let k = 0; k < sw.length; k++) sw[k].style.background = cssRgb(groupColor(k % G, G));
+      for (let k = 0; k < sw.length; k++) {
+        sw[k].style.background = cssRgb(groupColor(k % G, G));
+        sw[k].style.color = cssRgb(groupColor(k % G, G));
+      }
       if (state.legendEl) state.legendEl.style.display = state.settings.legend ? "" : "none";
     }
 
@@ -1823,7 +2001,7 @@ void main() {
       const meta = doc.createElement("div");
       meta.className = "ng-card-path";
       const linkCount = state.graph.edges.filter((e) => e.kind === "link" && (e.source === i || e.target === i)).length;
-      meta.textContent = n.kind === "folder" || n.kind === "root" ? `${n.children} éléments` : `${linkCount} liens`;
+      meta.textContent = n.kind === "folder" || n.kind === "root" ? `${n.children} élément${n.children > 1 ? "s" : ""}` : `${linkCount} lien${linkCount > 1 ? "s" : ""}`;
       card.append(name, path, meta);
       if (opts.onOpen && n.kind !== "folder" && n.kind !== "root") {
         const open = doc.createElement("button");
@@ -1861,12 +2039,20 @@ void main() {
       state.focusShow = null;
       state.selected = -1;
       state.distanceBeforeFocus = null;
+      state.distanceBeforeSelect = null;
       state.targetGoal = [0, 0, 0];
-      state.distanceGoal = 2.35;
+      state.distanceGoal = state.home;
       state.pitchGoal = 0.32;
       updateHighlight();
       renderCard();
       poke();
+    }
+    // Distance où la page et la plupart de ses voisins remplissent la vue, pour lire leurs noms.
+    function pageDistance(i) {
+      const P = state.layout.positions;
+      const far = Array.from(state.neighbors[i], (j) => Math.hypot(P[j * 3] - P[i * 3], P[j * 3 + 1] - P[i * 3 + 1], P[j * 3 + 2] - P[i * 3 + 2])).sort((a, b) => a - b);
+      const reach = far.length ? far[Math.floor((far.length - 1) * 0.7)] : 0;
+      return Math.min(4 * state.unit, Math.max(1.2, reach * 2.6 + 0.35));
     }
     function select(i) {
       // Toucher le vide, ou un nœud hors du dossier mis en avant : le focus est levé.
@@ -1881,11 +2067,17 @@ void main() {
         state.distanceBeforeFocus = null;
       }
       state.selected = i;
+      // La caméra s'approche de la page choisie, jamais l'inverse, et reprend sa distance ensuite.
+      if (!state.focusSet) {
+        const before = state.distanceBeforeSelect || (state.distanceGoal != null ? state.distanceGoal : state.distance);
+        state.distanceGoal = i >= 0 ? Math.min(before, pageDistance(i)) : before;
+        state.distanceBeforeSelect = i >= 0 ? before : null;
+      }
       if (i >= 0) {
         const P = state.layout.positions;
         state.targetGoal = [P[i * 3], P[i * 3 + 1], P[i * 3 + 2]];
       } else if (state.focusSet) {
-        const b = boundsOf(state.focusSet);
+        const b = boundsOf(state.focusShow && state.focusShow.size > 1 ? state.focusShow : state.focusSet);
         state.targetGoal = b ? b.center.slice() : [0, 0, 0];
       } else state.targetGoal = [0, 0, 0];
       updateHighlight();
@@ -1906,7 +2098,7 @@ void main() {
       const P = state.layout.positions;
       let best = -1;
       let bestD = 22 * state.dpr;
-      for (let i = 0; i < state.nodeCount; i++) {
+      for (let i = 1; i < state.nodeCount; i++) {
         const c = transform(m, P[i * 3], P[i * 3 + 1], P[i * 3 + 2] * (1 - state.flat));
         if (c[3] <= 0) continue;
         const sx = ((c[0] / c[3]) * 0.5 + 0.5) * state.width;
@@ -1918,6 +2110,10 @@ void main() {
         }
       }
       return best;
+    }
+    // Zoom le plus éloigné permis.
+    function maxDistance() {
+      return 3.8 * state.home;
     }
     function localXY(ev) {
       const r = canvas.getBoundingClientRect();
@@ -1943,7 +2139,7 @@ void main() {
       if (pinch && pointers.size === 2) {
         const [a, b] = [...pointers.values()];
         const d = Math.hypot(a[0] - b[0], a[1] - b[1]);
-        state.distance = Math.min(9, Math.max(MIN_DISTANCE, pinch.distance * (pinch.d / Math.max(1, d))));
+        state.distance = Math.min(maxDistance(), Math.max(MIN_DISTANCE, pinch.distance * (pinch.d / Math.max(1, d))));
         state.distanceGoal = null;
         poke();
         return;
@@ -1988,7 +2184,7 @@ void main() {
     function onWheel(ev) {
       ev.preventDefault();
       state.distanceGoal = null;
-      state.distance = Math.min(9, Math.max(MIN_DISTANCE, state.distance * Math.exp(ev.deltaY * 0.0012)));
+      state.distance = Math.min(maxDistance(), Math.max(MIN_DISTANCE, state.distance * Math.exp(ev.deltaY * 0.0012)));
       poke();
     }
     canvas.addEventListener("pointerdown", onDown);
@@ -2038,8 +2234,54 @@ void main() {
       if (u.uTime) gl.uniform1f(u.uTime, state.time);
       if (u.uMotion) gl.uniform1f(u.uMotion, state.motion);
       if (u.uFlat) gl.uniform1f(u.uFlat, state.flat);
-      if (u.uFadeNear) gl.uniform1f(u.uFadeNear, (state.camDist || state.distance) - 1.2);
-      if (u.uFadeFar) gl.uniform1f(u.uFadeFar, (state.camDist || state.distance) + 1.6);
+      if (u.uFadeNear) gl.uniform1f(u.uFadeNear, (state.camDist || state.distance) - 1.2 * state.unit);
+      if (u.uFadeFar) gl.uniform1f(u.uFadeFar, (state.camDist || state.distance) + 1.6 * state.unit);
+    }
+
+    function drawCorona() {
+      gl.useProgram(coronaProg.p);
+      const u = coronaProg.uniforms;
+      const c = transform(mat4Multiply(state.proj, state.view), 0, 0, 0);
+      const depth = Math.max(0.2, c[3]);
+      gl.uniform2f(u.uCenter, ((c[0] / depth) * 0.5 + 0.5) * state.width, ((c[1] / depth) * 0.5 + 0.5) * state.height);
+      gl.uniform1f(u.uRadius, (state.unit * 1.05 * state.proj[5] * state.height * 0.5) / depth);
+      gl.uniform1f(u.uAmp, state.settings.halo * 0.42 * (state.theme.light ? 1.4 : 1) * (0.92 + 0.08 * Math.sin(state.clock * 0.35)));
+      gl.uniform1f(u.uTurn, state.clock * 0.06);
+      bindAttribs(coronaProg, CORONA_LAYOUT, coronaBuf, null);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      disableAll(coronaProg);
+    }
+    function drawLights() {
+      gl.useProgram(lightProg.p);
+      setCommon(lightProg);
+      const u = lightProg.uniforms;
+      const tint = state.theme.light ? state.theme.text : [1, 1, 1];
+      gl.uniform1f(u.uClock, state.clock);
+      gl.uniform1f(u.uWave, state.settings.wave * 2);
+      gl.uniform1f(u.uDim, state.dim);
+      gl.uniform1f(u.uPx, state.height * 0.027 * Math.sqrt(state.unit));
+      gl.uniform1f(u.uAmp, state.settings.lights);
+      // Vue de près : traînée plus courte, pour rester un trait continu et non une suite de points.
+      gl.uniform1f(u.uTrail, Math.min(1, Math.max(0.4, (state.camDist || state.distance) / state.home)));
+      gl.uniform1f(u.uDuty, 0.16);
+      gl.uniform3f(u.uTint, tint[0], tint[1], tint[2]);
+      bindAttribs(lightProg, LIGHT_LAYOUT, lightBuf, lightHiBuf);
+      gl.drawArrays(gl.POINTS, 0, state.lightCount);
+      disableAll(lightProg);
+    }
+    function drawNodes(prog, scale) {
+      gl.useProgram(prog.p);
+      setCommon(prog);
+      gl.uniform1f(prog.uniforms.uPx, state.height * 0.0012 * scale * Math.sqrt(state.unit));
+      gl.uniform1f(prog.uniforms.uDim, state.dim);
+      gl.uniform1f(prog.uniforms.uTwinkle, 0);
+      gl.uniform1f(prog.uniforms.uDrift, 0);
+      gl.uniform1f(prog.uniforms.uShellR, 0);
+      gl.uniform1f(prog.uniforms.uPulse, 0.04);
+      bindAttribs(prog, POINT_LAYOUT, nodeBuf, nodeHiBuf);
+      // Le premier point est la racine : jamais dessinée.
+      gl.drawArrays(gl.POINTS, 1, Math.max(0, state.nodeCount - 1));
+      disableAll(prog);
     }
 
     // Sur mobile : zone libre entre l'en-tête et la légende, pour y centrer et y faire tenir le graphe.
@@ -2071,18 +2313,20 @@ void main() {
       // Vue cachée (autre onglet, panneau fermé) : rien à dessiner, la batterie est épargnée.
       if (!container.isConnected || container.clientWidth === 0 || container.clientHeight === 0) return;
       state.time += dt;
+      state.clock += dt * state.motion;
       resize();
       if (state.needsLayout) {
         state.needsLayout = false;
         state.layout = layoutGraph(state.graph, opts.seed, state.settings.spacing, state.settings.hierarchy);
         computeAnchors();
+        computeHome();
         state.needsGeometry = true;
         if (state.selected >= 0) {
           const P = state.layout.positions;
           const i = state.selected;
           state.targetGoal = [P[i * 3], P[i * 3 + 1], P[i * 3 + 2]];
         } else if (state.focusSet) {
-          const b = boundsOf(state.focusSet);
+          const b = boundsOf(state.focusShow && state.focusShow.size > 1 ? state.focusShow : state.focusSet);
           if (b) state.targetGoal = b.center.slice();
         }
       }
@@ -2094,6 +2338,7 @@ void main() {
       state.flat += (state.flatGoal - state.flat) * ease * 0.6;
       state.motion += (state.motionGoal - state.motion) * ease * 0.5;
       state.dim += (state.dimGoal - state.dim) * ease * 0.7;
+      state.boost += (state.boostGoal - state.boost) * ease * 0.7;
       for (let k = 0; k < 3; k++) state.target[k] += (state.targetGoal[k] - state.target[k]) * ease * 0.5;
       if (state.distanceGoal != null) {
         state.distance += (state.distanceGoal - state.distance) * ease * 0.5;
@@ -2139,6 +2384,8 @@ void main() {
       gl.enable(gl.BLEND);
       gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
 
+      if (state.settings.halo > 0) drawCorona();
+
       // Étoiles.
       gl.useProgram(pointProg.p);
       setCommon(pointProg);
@@ -2157,23 +2404,21 @@ void main() {
       gl.useProgram(lineProg.p);
       setCommon(lineProg);
       gl.uniform1f(lineProg.uniforms.uDim, state.dim);
+      gl.uniform1f(lineProg.uniforms.uBoost, state.boost);
       gl.uniform1f(lineProg.uniforms.uWave, state.settings.wave * 2);
       bindAttribs(lineProg, LINE_LAYOUT, lineBuf, lineHiBuf);
       gl.drawArrays(gl.LINES, 0, state.lineCount);
       disableAll(lineProg);
 
-      // Nœuds.
-      gl.useProgram(pointProg.p);
-      setCommon(pointProg);
-      gl.uniform1f(pointProg.uniforms.uPx, state.height * 0.0012);
-      gl.uniform1f(pointProg.uniforms.uDim, state.dim);
-      gl.uniform1f(pointProg.uniforms.uTwinkle, 0);
-      gl.uniform1f(pointProg.uniforms.uDrift, 0);
-      gl.uniform1f(pointProg.uniforms.uShellR, 0);
-      gl.uniform1f(pointProg.uniforms.uPulse, 0.04);
-      bindAttribs(pointProg, POINT_LAYOUT, nodeBuf, nodeHiBuf);
-      gl.drawArrays(gl.POINTS, 0, state.nodeCount);
-      disableAll(pointProg);
+      if (state.settings.lights > 0 && state.lightCount) drawLights();
+
+      // Nœuds : une lueur, puis le point.
+      if (!state.theme.light) {
+        gl.blendFunc(gl.ONE, gl.ONE);
+        drawNodes(haloProg, 3.4);
+        gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      }
+      drawNodes(nodeProg, 1);
 
       placeLabels();
     }
@@ -2217,12 +2462,12 @@ void main() {
         const isNum = el.classList.contains("ng-num");
         if (isNum) {
           // Environ 32 px à la vue de départ, 48 px au maximum ; le titre et l'espace en sont des proportions fixes.
-          px = Math.min(NUM_MAX_PX, Math.max(NUM_MIN_PX, (NUM_BASE_PX * NUM_REF_DEPTH) / c[3]));
+          px = Math.min(NUM_MAX_PX, Math.max(NUM_MIN_PX, (NUM_BASE_PX * state.home) / c[3]));
         } else {
           const n = state.graph.nodes[i];
           const base = labelBasePx(labelLevel(n), n.kind === "folder") * LABEL_SIZE_RATIO;
           const depth = groupDepth.get(n.group) || c[3];
-          px = Math.max(LABEL_MIN_PX, Math.min(base * (NUM_MAX_PX / NUM_BASE_PX), (base * NUM_REF_DEPTH) / depth));
+          px = Math.max(LABEL_MIN_PX, Math.min(base * (NUM_MAX_PX / NUM_BASE_PX), (base * state.home) / depth));
         }
         const size = `${px.toFixed(1)}px`;
         if (el.style.fontSize !== size) el.style.fontSize = size;
@@ -2321,6 +2566,7 @@ void main() {
         }
         if (!moved) break;
       }
+      let traits = "";
       for (const b of boxes) {
         if (b.num) continue;
         const it = b.it;
@@ -2351,7 +2597,12 @@ void main() {
         }
         labelOff[it.i] = [nx / it.px, ny / it.px];
         labelEls[it.i].style.transform = `translate(${(b.rx + nx).toFixed(1)}px, ${(b.ry + ny).toFixed(1)}px)`;
+        // Du point au bord le plus proche du nom.
+        const ex = Math.min(b.rx + nx + b.w, Math.max(b.rx + nx - 3, it.x));
+        const ey = Math.min(b.ry + ny + b.h, Math.max(b.ry + ny, it.y));
+        if (Math.hypot(ex - it.x, ey - it.y) > 1.4 * b.h) traits += `M${it.x.toFixed(1)} ${it.y.toFixed(1)}L${ex.toFixed(1)} ${ey.toFixed(1)}`;
       }
+      leaders.setAttribute("d", traits);
     }
 
     setGraph(graph);
@@ -2366,6 +2617,11 @@ void main() {
       resetView,
       // Vrai si la vue s'écarte de la vue par défaut (focus dossier ou sélection en cours).
       hasFocus: () => !!state.focusSet || state.selected >= 0,
+      // Note ou fichier sélectionné, ou null.
+      getSelected: () => {
+        const n = state.selected >= 0 ? state.graph.nodes[state.selected] : null;
+        return n ? { kind: n.kind, path: n.path } : null;
+      },
       getFocusGroup: () => state.focusGroup,
       getFocusKey: () => state.focusKey,
       toggleFlat,
@@ -2403,10 +2659,13 @@ void main() {
   }
 
   const CSS = `
-.ng-root { position: relative; overflow: hidden; background: var(--background-primary, #1e1e1e); color: var(--text-normal, #dadada); font-family: var(--font-interface, -apple-system, "Inter", system-ui, sans-serif); }
-.ng-root.ng-dark { --text-normal: #dadada; --text-muted: #a3a3a3; --text-faint: #6f6f6f; --background-secondary: #242424; --background-modifier-border: #363636; --background-modifier-form-field: #2a2a2a; --interactive-normal: #363636; --interactive-hover: #3f3f3f; --background-primary: var(--ng-bg, #1e1e1e); color: #dadada; }
+.ng-root { --ng-surface: var(--background-secondary, #f4f4f5); --ng-line: var(--background-modifier-border, #ddd); --ng-hover: var(--background-modifier-hover, rgba(0, 0, 0, 0.06)); position: relative; overflow: hidden; background: var(--background-primary, #1e1e1e); color: var(--text-normal, #dadada); font-family: var(--font-interface, -apple-system, "Inter", system-ui, sans-serif); }
+.ng-root.ng-dark { --text-normal: #dadada; --text-muted: #a3a3a3; --text-faint: #6f6f6f; --background-secondary: #242424; --background-modifier-border: #363636; --background-modifier-form-field: #2a2a2a; --interactive-normal: #363636; --interactive-hover: #3f3f3f; --background-primary: var(--ng-bg, #1e1e1e); --ng-surface: rgba(24, 24, 26, 0.72); --ng-line: rgba(255, 255, 255, 0.1); --ng-hover: rgba(255, 255, 255, 0.09); color: #dadada; }
 .ng-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: grab; }
 .ng-labels { position: absolute; inset: 0; pointer-events: none; }
+/* Bords assombris : la légende et les boutons se lisent sans être gênés par les points. */
+.ng-labels::before { content: ""; position: absolute; inset: 0; background: radial-gradient(ellipse 72% 78% at 50% 50%, transparent 62%, var(--ng-bg, transparent) 128%); }
+.ng-leaders { position: absolute; inset: 0; width: 100%; height: 100%; fill: none; stroke: var(--text-muted, #a3a3a3); stroke-width: 0.75; opacity: 0.45; }
 .ng-label { position: absolute; left: 0; top: 0; pointer-events: auto; cursor: pointer; white-space: nowrap; font-size: 11px; line-height: 1.2; color: var(--text-muted, #a3a3a3); margin: 0.8em 0 0 0.8em; text-shadow: 0 0 4px var(--background-primary, #1e1e1e), 0 0 2px var(--background-primary, #1e1e1e); }
 .ng-label.ng-k-root, .ng-label.ng-k-folder { font-weight: 400; color: var(--text-muted, #a3a3a3); }
 .ng-label.ng-num { display: flex; flex-direction: column; align-items: flex-start; gap: 0.2em; font-size: 32px; margin: 0; translate: -50% -50%; line-height: 1; text-shadow: 0 0 14px rgba(0, 0, 0, 0.55); }
@@ -2422,20 +2681,29 @@ void main() {
 .ng-hud > * { pointer-events: auto; }
 .ng-head { position: absolute; left: 20px; top: 16px; }
 .ng-title { font-weight: 600; font-size: 18px; color: var(--text-normal, #dadada); }
-.ng-sub { font-size: 12px; color: var(--text-faint, #666); margin-top: 3px; }
+.ng-title { letter-spacing: -0.01em; }
+.ng-sub { font-size: 12px; color: var(--text-muted, #a3a3a3); margin-top: 4px; font-variant-numeric: tabular-nums; }
 .ng-legend { position: absolute; left: 20px; bottom: 18px; font-size: 12px; color: var(--text-muted, #a3a3a3); }
-.ng-bar { display: flex; width: 180px; height: 8px; margin-bottom: 9px; }
-.ng-bar span { flex: 1; min-width: 0; }
+.ng-legend { width: 200px; }
+.ng-bar { display: flex; gap: 2px; width: 100%; height: 4px; margin-bottom: 14px; }
+.ng-bar span { flex: 1; min-width: 2px; border-radius: 2px; }
 .ng-legend-title { font-size: 26px; font-weight: 700; letter-spacing: -0.01em; color: var(--text-normal, #f2f2f2); margin: 0 0 6px; }
 .ng-legend-dot { font-weight: 800; }
 .ng-legend-row { display: flex; align-items: center; gap: 8px; margin: 0 -6px; padding: 4px 6px; border-radius: 6px; cursor: pointer; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; touch-action: manipulation; transition: opacity .2s, color .2s, background .2s; }
 .ng-legend-row:hover { color: var(--text-normal, #dadada); }
 .ng-legend.ng-focusing .ng-legend-row { opacity: 0.45; }
 .ng-legend.ng-focusing .ng-legend-row.ng-on { opacity: 1; color: var(--text-normal, #dadada); font-weight: 600; background: var(--background-modifier-hover, rgba(255,255,255,0.07)); }
-.ng-legend-row i { width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
-.ng-controls { position: absolute; right: 16px; top: 14px; display: flex; gap: 6px; }
-.ng-controls button, .ng-card button { font: inherit; font-size: 12px; color: var(--text-normal, #dadada); background: var(--interactive-normal, #363636); border: 1px solid var(--background-modifier-border, #363636); border-radius: var(--button-radius, 6px); padding: 5px 11px; cursor: pointer; box-shadow: none; }
-.ng-controls button:hover, .ng-card button:hover { background: var(--interactive-hover, #3f3f3f); }
+.ng-legend-row i { flex: none; width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
+.ng-dark .ng-legend-row i { box-shadow: 0 0 8px currentColor; }
+.ng-legend-row span:not(.ng-legend-count) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ng-legend-count { color: var(--text-muted, #a3a3a3); opacity: 0.75; font-variant-numeric: tabular-nums; }
+.ng-controls, .ng-card, .ng-panel { background: var(--ng-surface); border: 1px solid var(--ng-line); -webkit-backdrop-filter: blur(18px) saturate(1.2); backdrop-filter: blur(18px) saturate(1.2); }
+/* Une seule barre pour les actions de la vue. */
+.ng-controls { position: absolute; right: 16px; top: 14px; display: flex; gap: 2px; padding: 3px; border-radius: 11px; }
+.ng-root .ng-controls button { height: 28px; font: inherit; font-size: 12px; line-height: 1; color: var(--text-muted, #a3a3a3); background: none; border: 0; border-radius: 8px; padding: 0 11px; cursor: pointer; box-shadow: none; transition: color .15s, background .15s; }
+.ng-root .ng-controls button:hover, .ng-root .ng-controls button[aria-expanded="true"] { color: var(--text-normal, #dadada); background: var(--ng-hover); }
+.ng-root .ng-card button { height: 30px; font: inherit; font-size: 12px; line-height: 1; color: var(--text-normal, #dadada); background: var(--ng-hover); border: 0; border-radius: 8px; padding: 0 12px; cursor: pointer; box-shadow: none; }
+.ng-root .ng-card button:hover { background: var(--interactive-hover, #3f3f3f); }
 .is-mobile .ng-root .ng-controls, .ng-root.ng-mobile .ng-controls { display: none; }
 .is-mobile .ng-root .ng-legend, .ng-root.ng-mobile .ng-legend { bottom: 96px; }
 /* Mobile : légende resserrée (jauge, titre et lignes plus serrés) pour libérer de la place au graphe. */
@@ -2448,15 +2716,15 @@ void main() {
 .ng-dimswitch button.ng-on { color: var(--text-normal, #dadada); background: var(--interactive-normal, #363636); }
 .is-mobile .ng-root .ng-dimswitch, .ng-root.ng-mobile .ng-dimswitch { display: flex; }
 .is-mobile .ng-root .ng-head, .ng-root.ng-mobile .ng-head { right: 120px; }
-.ng-narrow .ng-controls { top: 66px; left: 20px; right: 12px; flex-wrap: wrap; }
+.ng-narrow .ng-controls { top: 66px; left: 17px; right: auto; max-width: calc(100% - 29px); flex-wrap: wrap; }
 .ng-archives span { white-space: pre; }
 .ng-narrow .ng-archives .ng-archives-verb { display: none; }
 .ng-narrow .ng-archives span:last-child { display: inline-block; }
 .ng-narrow .ng-archives span:last-child::first-letter { text-transform: uppercase; }
-.ng-controls button.ng-archives.ng-on { border-color: var(--text-muted, #a3a3a3); }
+.ng-root .ng-controls button.ng-archives.ng-on { color: var(--text-normal, #dadada); background: var(--ng-hover); }
 .ng-narrow .ng-card { left: 16px; right: 16px; max-width: none; }
-.ng-folder-title { position: absolute; right: 20px; top: 54px; max-width: 45%; display: flex; justify-content: flex-end; }
-.ng-narrow .ng-folder-title { top: 104px; }
+.ng-folder-title { position: absolute; right: 20px; top: 64px; max-width: 45%; display: flex; justify-content: flex-end; }
+.ng-narrow .ng-folder-title { top: 114px; }
 .is-mobile .ng-root .ng-folder-title, .ng-root.ng-mobile .ng-folder-title { top: 62px; }
 .ng-root .ng-folder-title .ng-folder-title-text { display: flex; flex-direction: column; align-items: flex-end; max-width: 100%; height: auto; margin: 0; padding: 2px 0; font: inherit; font-size: 26px; font-weight: 700; letter-spacing: -0.01em; line-height: 1.15; color: var(--text-normal, #f2f2f2); background: none; border: 0; box-shadow: none; cursor: pointer; text-align: right; text-shadow: 0 0 8px var(--background-primary, #1e1e1e); transform-origin: top left; transition: transform .45s cubic-bezier(.2,.8,.2,1), opacity .45s ease; }
 .ng-root .ng-folder-title .ng-folder-title-name { display: block; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -2468,14 +2736,14 @@ void main() {
 .ng-root .ng-folder-title .ng-folder-title-text.ng-enter { animation: ng-title-in .35s ease-out; }
 @keyframes ng-title-in { from { opacity: 0; transform: translateX(12px); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { .ng-root .ng-folder-title .ng-folder-title-text { transition: none; animation: none; } }
-.ng-card { position: absolute; right: 16px; bottom: 16px; max-width: 260px; padding: 12px 14px; border-radius: 10px; background: var(--background-secondary, #262626); border: 1px solid var(--background-modifier-border, #363636); opacity: 0; transform: translateY(6px); transition: opacity .2s, transform .2s; pointer-events: none; }
+.ng-card { position: absolute; right: 16px; bottom: 16px; max-width: 260px; padding: 14px 16px; border-radius: 12px; opacity: 0; transform: translateY(6px); transition: opacity .2s, transform .2s; pointer-events: none; }
 .ng-card.ng-show { opacity: 1; transform: none; pointer-events: auto; }
 .ng-card-title { font-size: 14px; font-weight: 600; margin-bottom: 4px; color: var(--text-normal, #dadada); }
 .ng-card-path { font-size: 11px; color: var(--text-muted, #a3a3a3); margin-bottom: 2px; word-break: break-all; }
 .ng-card button { margin-top: 10px; }
-.ng-panel { position: absolute; right: 16px; top: 54px; width: 340px; max-height: calc(100% - 66px); display: flex; flex-direction: column; border-radius: 10px; background: var(--background-secondary, #242424); border: 1px solid var(--background-modifier-border, #363636); box-shadow: 0 8px 30px rgba(0,0,0,0.35); opacity: 0; visibility: hidden; transform: translateY(-6px); transition: opacity .18s, transform .18s, visibility 0s linear .18s; pointer-events: none; z-index: 5; }
+.ng-panel { position: absolute; right: 16px; top: 60px; width: 340px; max-height: calc(100% - 72px); display: flex; flex-direction: column; border-radius: 12px; box-shadow: 0 12px 40px rgba(0,0,0,0.4); opacity: 0; visibility: hidden; transform: translateY(-6px); transition: opacity .18s, transform .18s, visibility 0s linear .18s; pointer-events: none; z-index: 5; }
 .ng-panel.ng-show { opacity: 1; visibility: visible; transform: none; pointer-events: auto; transition: opacity .18s, transform .18s, visibility 0s; }
-.ng-panel-head { flex: none; display: flex; align-items: center; justify-content: space-between; min-height: 40px; padding: 0 4px 0 14px; border-bottom: 1px solid var(--background-modifier-border, #363636); }
+.ng-panel-head { flex: none; display: flex; align-items: center; justify-content: space-between; min-height: 40px; padding: 0 4px 0 14px; border-bottom: 1px solid var(--ng-line); }
 .ng-root .ng-panel-title { margin: 0; font-size: 14px; font-weight: 600; line-height: 1; color: var(--text-normal, #dadada); }
 .ng-root .ng-panel-close { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; padding: 0; font: inherit; font-size: 20px; line-height: 1; color: var(--text-normal, #dadada); background: none; border: 0; border-radius: 6px; cursor: pointer; box-shadow: none; }
 .ng-root .ng-panel-close span { display: block; line-height: 1; transform: translateY(-1px); }
@@ -2585,19 +2853,62 @@ void main() {
 const obsidian = require("obsidian");
 
 const VIEW_TYPE = "graphe-coffre-view";
-const EXCLUDED = new Set(["Index du coffre.md"]);
+const PAGE_TYPE = "graphe-coffre-page";
 const REFRESH_DELAY_MS = 1500;
 // Index écrit par le module « Index du coffre ». Les notes, les PDF et les images décrits dans
 // « Métadonnées des fichiers.json » y ont leurs liens sortants (venus de leurs propriétés, ex. personnes).
 const INDEX_JSON = "Index du coffre.json";
+// Fichiers absents du graphe (ils restent dans l'explorateur) : l'index du coffre, dans ses deux formats.
+const EXCLUDED = new Set(["Index du coffre.md", INDEX_JSON]);
 
 // Archives (propriété « état » = « Archivé ») : le module « Index du coffre » 0.19.0 ou plus sait lesquelles
 // sont masquées. Sans lui, le graphe montre tout et n'a pas de bouton.
 const ARCHIVES_EVENT = "index-coffre:archives";
-function archivesApi(app) {
+function indexApi(app) {
   const p = app.plugins && app.plugins.plugins && app.plugins.plugins["index-coffre"];
-  return (p && p.api && p.api.archives) || null;
+  return (p && p.api) || null;
 }
+function archivesApi(app) {
+  const api = indexApi(app);
+  return (api && api.archives) || null;
+}
+
+// Fichiers Google : sur le Mac, Google Drive n'en dépose que l'adresse (un petit fichier JSON).
+const GOOGLE = {
+  gdoc: { label: "Google Docs", icon: "file-text", base: "https://docs.google.com/document/d/" },
+  gsheet: { label: "Google Sheets", icon: "table", base: "https://docs.google.com/spreadsheets/d/" },
+  gslides: { label: "Google Slides", icon: "presentation", base: "https://docs.google.com/presentation/d/" },
+  gform: { label: "Google Forms", icon: "list-checks", base: "https://docs.google.com/forms/d/" },
+  gdraw: { label: "Google Drawings", icon: "pencil", base: "https://docs.google.com/drawings/d/" }
+};
+const IMAGES = new Set(["png", "jpg", "jpeg", "gif", "svg", "webp", "avif", "bmp"]);
+const extensionOf = (file) => String(file.extension || "").toLowerCase();
+
+function googleUrlFromStub(text, info) {
+  let data;
+  try {
+    data = JSON.parse(text);
+  } catch (err) {
+    return null;
+  }
+  if (!data || typeof data !== "object") return null;
+  if (typeof data.url === "string" && /^https:\/\/(docs|drive)\.google\.com\//.test(data.url)) return data.url;
+  return typeof data.doc_id === "string" && /^[\w-]+$/.test(data.doc_id) ? `${info.base}${data.doc_id}/edit` : null;
+}
+// Adresse Google d'un fichier, ou null. Le module « Liens fichiers Google » la connaît parfois déjà.
+async function googleUrl(app, file) {
+  const info = GOOGLE[extensionOf(file)];
+  if (!info) return null;
+  const links = app.plugins && app.plugins.plugins && app.plugins.plugins["google-files-links"];
+  const known = links && links.resolveUrlForPath ? links.resolveUrlForPath(file.path) : null;
+  return known || googleUrlFromStub(await app.vault.read(file), info);
+}
+// Note d'un dossier : celle qui porte son nom, posée dedans (« Appli recettes/Appli recettes.md »).
+function folderNote(app, folder) {
+  const note = app.vault.getAbstractFileByPath(`${folder.path}/${folder.name}.md`);
+  return note instanceof obsidian.TFile ? note : null;
+}
+const isFolder = (f) => !!f && Array.isArray(f.children);
 
 // Lit « Index du coffre.json » et renvoie Map(chemin du fichier → [chemins liés]) pour les notes et
 // les autres fichiers. Map vide si l'index est absent ou illisible (le graphe reste utilisable).
@@ -2687,6 +2998,8 @@ class GraphView extends obsidian.ItemView {
     this.contentEl.empty();
     this.contentEl.addClass("graphe-coffre-content");
     this.stage = this.contentEl.createDiv({ cls: "graphe-coffre-stage" });
+    // Reçoit le clavier au retour d'une page (Échap), pour que les touches suivantes visent le graphe.
+    this.stage.tabIndex = -1;
     this.render();
   }
   async onClose() {
@@ -2706,6 +3019,9 @@ class GraphView extends obsidian.ItemView {
     const archives = archivesApi(this.app);
     if (archives) menu.addItem((item) => item.setTitle(archives.affichees ? "Masquer les archives" : "Afficher les archives").setIcon("archive").onClick(() => archives.afficher()));
     menu.addItem((item) => item.setTitle("Réglages du graphe").setIcon("settings").onClick(() => g.toggleSettings(true)));
+  }
+  focusStage() {
+    if (this.stage && this.stage.focus) this.stage.focus({ preventScroll: true });
   }
   onEscape() {
     const g = this.graph;
@@ -2736,7 +3052,10 @@ class GraphView extends obsidian.ItemView {
       onSettingsChange: (next) => this.plugin.saveSettings(next),
       onOpen: (node) => this.plugin.openBeside(node.path, this.leaf),
       onSelect: (node) => this.plugin.openBeside(node.path, this.leaf),
-      onFolder: (node) => this.plugin.revealFolder(node.path),
+      onFolder: (node) => {
+        this.plugin.revealFolder(node.path);
+        this.plugin.showProperties(node.path);
+      },
       archivesShown: shown,
       onArchives: () => {
         const api = archivesApi(app);
@@ -2750,15 +3069,128 @@ class GraphView extends obsidian.ItemView {
   }
 }
 
+// Page d'un élément qui n'est pas une note : un fichier (Google Sheets, PDF, image…) avec un bouton qui
+// l'ouvre, ou un dossier sans note avec son contenu. C'est une vue de fichier : le panneau « Propriétés et
+// rétroliens » la suit comme il suit une note.
+class PageView extends obsidian.FileView {
+  constructor(leaf, plugin) {
+    super(leaf);
+    this.plugin = plugin;
+    this.allowNoFile = true;
+    this.navigation = true;
+    this.folderPath = null;
+  }
+  getViewType() {
+    return PAGE_TYPE;
+  }
+  folder() {
+    const f = this.folderPath ? this.app.vault.getAbstractFileByPath(this.folderPath) : null;
+    return isFolder(f) ? f : null;
+  }
+  getDisplayText() {
+    if (this.file) return this.file.basename;
+    return this.folderPath ? this.folderPath.slice(this.folderPath.lastIndexOf("/") + 1) : "Page";
+  }
+  getIcon() {
+    if (!this.file) return "folder";
+    const google = GOOGLE[extensionOf(this.file)];
+    return google ? google.icon : IMAGES.has(extensionOf(this.file)) ? "image" : "file";
+  }
+  getState() {
+    const state = super.getState() || {};
+    if (!this.file && this.folderPath) state.folder = this.folderPath;
+    return state;
+  }
+  async setState(state, result) {
+    this.folderPath = (state && !state.file && state.folder) || null;
+    await super.setState(state, result);
+    this.draw();
+  }
+  async onOpen() {
+    const redraw = () => this.draw();
+    this.registerEvent(this.app.vault.on("create", redraw));
+    this.registerEvent(this.app.vault.on("delete", redraw));
+    this.registerEvent(this.app.vault.on("rename", (f, before) => {
+      if (this.folderPath && isFolder(f) && (this.folderPath === before || this.folderPath.startsWith(`${before}/`))) this.folderPath = f.path + this.folderPath.slice(before.length);
+      this.draw();
+    }));
+    this.registerEvent(this.app.workspace.on(ARCHIVES_EVENT, redraw));
+  }
+  async onUnloadFile() {
+    this.contentEl.empty();
+  }
+  draw() {
+    const root = this.contentEl;
+    root.empty();
+    root.addClass("graphe-page");
+    // Obsidian écrit le titre de l'en-tête avant de connaître le dossier affiché.
+    if (this.titleEl && !this.file) this.titleEl.textContent = this.getDisplayText();
+    const folder = this.folder();
+    if (!this.file && !folder) return;
+    const target = this.file || folder;
+    const sheet = root.createDiv({ cls: "graphe-page-feuille" });
+    const parent = target.parent && target.parent.path && target.parent.path !== "/" ? target.parent.path.split("/").join(" / ") : "";
+    const google = this.file ? GOOGLE[extensionOf(this.file)] : null;
+    const kind = folder ? "Dossier" : google ? google.label : `Fichier ${String(this.file.extension || "").toUpperCase()}`.trim();
+    const kicker = sheet.createDiv({ cls: "graphe-page-type" });
+    kicker.createSpan({ text: kind });
+    if (parent) kicker.createSpan({ cls: "graphe-page-chemin", text: parent });
+    sheet.createEl("h1", { cls: "graphe-page-titre", text: this.getDisplayText() });
+    if (folder) this.drawFolder(sheet, folder);
+    else this.drawFile(sheet, this.file, google);
+  }
+  drawFile(sheet, file, google) {
+    const api = indexApi(this.app);
+    const props = (api && api.dansLeJson && api.dansLeJson(file.path)) || {};
+    if (typeof props.resume === "string" && props.resume.trim()) sheet.createEl("p", { cls: "graphe-page-resume", text: props.resume });
+    const button = sheet.createEl("button", { cls: "mod-cta graphe-page-ouvrir", text: google ? `Ouvrir dans ${google.label}` : "Ouvrir le fichier" });
+    button.addEventListener("click", () => this.plugin.openFileItself(file, this.leaf));
+    if (!IMAGES.has(extensionOf(file))) return;
+    const img = sheet.createEl("img", { cls: "graphe-page-image" });
+    img.alt = file.basename;
+    img.src = this.app.vault.getResourcePath(file);
+  }
+  drawFolder(sheet, folder) {
+    const archives = archivesApi(this.app);
+    const all = folder.children;
+    const shown = all.filter((f) => !(archives && archives.estMasque(f.path)));
+    const name = (f) => (isFolder(f) || f.extension !== "md" ? f.name : f.basename);
+    shown.sort((a, b) => isFolder(b) - isFolder(a) || name(a).localeCompare(name(b), "fr", { numeric: true, sensitivity: "base" }));
+    const list = sheet.createDiv({ cls: "graphe-page-liste" });
+    for (const f of shown) {
+      const row = list.createEl("button", { cls: "graphe-page-ligne" });
+      const icon = row.createSpan({ cls: "graphe-page-icone" });
+      const google = isFolder(f) ? null : GOOGLE[extensionOf(f)];
+      obsidian.setIcon(icon, isFolder(f) ? "folder" : google ? google.icon : IMAGES.has(extensionOf(f)) ? "image" : f.extension === "md" ? "file-text" : "file");
+      row.createSpan({ text: name(f) });
+      row.addEventListener("click", () => (isFolder(f) ? this.plugin.showFolder(f.path) : this.plugin.showFile(f.path)));
+    }
+    const masked = all.length - shown.length;
+    if (!shown.length || masked) {
+      const text = masked ? `${masked} ${masked > 1 ? "éléments archivés masqués" : "élément archivé masqué"}` : "Dossier vide";
+      sheet.createEl("p", { cls: "graphe-page-resume", text });
+    }
+  }
+}
+
 class GrapheCoffrePlugin extends obsidian.Plugin {
   async onload() {
     this.timer = null;
+    // Onglet des pages ouvertes par-dessus le graphe, et panneau de lecture à côté de lui.
+    this.pageLeaf = null;
     this.sideLeaf = null;
     this.saveTimer = null;
     this.fileLinks = new Map();
     const stored = await this.loadData();
-    this.settings = NeuronGraph.sanitizeSettings(stored && stored.settings);
+    const saved = Object.assign({}, stored && stored.settings);
+    // Opacités réglées pour les liaisons en couleur, avant la 0.18.0 : trop faibles pour du blanc.
+    if (!(stored && stored.whiteLinks)) {
+      delete saved.linkOpacity;
+      delete saved.pageLinks;
+    }
+    this.settings = NeuronGraph.sanitizeSettings(saved);
     this.registerView(VIEW_TYPE, (leaf) => new GraphView(leaf, this));
+    this.registerView(PAGE_TYPE, (leaf) => new PageView(leaf, this));
     this.addRibbonIcon("orbit", "Graphe du coffre", () => this.activateView());
     this.addCommand({ id: "ouvrir", name: "Ouvrir le graphe du coffre", callback: () => this.activateView() });
     // Menu « ••• » en haut d'une page : « Ouvrir dans le graphe » centre le graphe sur cette page.
@@ -2767,6 +3199,7 @@ class GrapheCoffrePlugin extends obsidian.Plugin {
       menu.addItem((item) => item.setTitle("Ouvrir dans le graphe").setIcon("orbit").onClick(() => this.openInGraph(file.path)));
     }));
     this.app.workspace.onLayoutReady(() => {
+      this.recallLeaves();
       const refresh = () => this.scheduleRefresh();
       this.registerEvent(this.app.vault.on("create", refresh));
       this.registerEvent(this.app.vault.on("delete", refresh));
@@ -2793,14 +3226,20 @@ class GrapheCoffrePlugin extends obsidian.Plugin {
     // Clic sur un dossier dans l'explorateur de fichiers : le graphe ouvert fait le focus dessus.
     if (typeof document !== "undefined") {
       this.registerDomEvent(document, "click", (ev) => this.onExplorerClick(ev), true);
+      // Fichier Google : le module « Liens fichiers Google » l'ouvrirait aussitôt dans le navigateur, au même
+      // clic. Il laisse passer un clic déjà pris en charge : celui-ci est marqué avant qu'il ne le voie.
+      this.registerDomEvent(window, "click", (ev) => {
+        const path = this.explorerFile(ev);
+        if (path && GOOGLE[path.slice(path.lastIndexOf(".") + 1).toLowerCase()]) ev.preventDefault();
+      }, true);
       this.registerDomEvent(document, "keydown", (ev) => this.onKeyDown(ev), true);
     }
   }
 
   // Explorateur de fichiers :
-  // - clic sur un dossier : le graphe s'ouvre (ou revient au premier plan) centré sur ce dossier ;
+  // - clic sur un fichier ou un dossier : le graphe se centre dessus et sa page s'ouvre en plein écran,
+  //   par-dessus le graphe ;
   // - clic dans le vide de l'explorateur, hors de tout dossier ou fichier : vue d'ensemble du coffre.
-  // - clic sur un fichier : la page s'affiche à côté du graphe, centré sur elle.
   // La flèche qui déplie ou replie un dossier garde son seul rôle.
   onExplorerClick(ev) {
     const target = ev.target;
@@ -2810,54 +3249,75 @@ class GrapheCoffrePlugin extends obsidian.Plugin {
     if (target.closest(".nav-folder-collapse-indicator, .collapse-icon")) return;
     const title = target.closest(".nav-folder-title");
     const path = title ? title.getAttribute("data-path") : null;
-    if (title && path && path !== "/") return this.showFolder(path);
-    // Clic simple sur un fichier (ordinateur) : la page s'ouvre à côté du graphe, centré sur elle.
-    // Cmd, Ctrl, Maj, Alt, un renommage en cours ou le mobile gardent le comportement d'Obsidian.
-    const fileTitle = target.closest(".nav-file-title");
-    if (fileTitle) {
-      const isMobile = obsidian.Platform && obsidian.Platform.isMobile;
-      const filePath = fileTitle.getAttribute("data-path");
-      if (isMobile || !filePath || ev.button !== 0 || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
-      if (target.closest("input, textarea, [contenteditable='true']")) return;
+    if (title && path && path !== "/") {
+      // Renommage, sélection de plusieurs éléments (Cmd, Maj, module « Sélection multiple ») : rien ne s'ouvre.
+      if (target.closest("input, textarea, [contenteditable='true'], .ms-mode") || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
+      return this.showFolder(path);
+    }
+    // Clic simple sur un fichier (ordinateur) : la page s'ouvre par-dessus le graphe, centré sur elle.
+    if (target.closest(".nav-file-title")) {
+      const file = this.explorerFile(ev);
+      if (!file) return;
       ev.preventDefault();
       ev.stopPropagation();
-      return this.showFile(filePath);
+      return this.showFile(file);
     }
     if (title || !target.closest(".tree-item-self, .nav-file-title")) return this.showFolder("");
   }
 
-  // Ouvre ou ramène le graphe, le centre sur le fichier, et affiche la page dans le panneau d'à côté.
-  async showFile(path) {
-    let view = this.visibleGraphViews()[0];
-    if (!view) {
-      const leaf = await this.activateView();
-      for (let tries = 0; tries < 20; tries++) {
-        if (leaf && leaf.view instanceof GraphView && leaf.view.graph) {
-          view = leaf.view;
-          break;
-        }
-        await new Promise((resolve) => window.setTimeout(resolve, 50));
-      }
-    }
-    if (view && view.graph && view.graph.selectPath) view.graph.selectPath(path);
-    await this.openBeside(path, view ? view.leaf : null);
+  // Chemin du fichier de l'explorateur visé par un clic simple, ou null. Cmd, Ctrl, Maj, Alt, un renommage en
+  // cours ou le mobile gardent le comportement d'Obsidian.
+  explorerFile(ev) {
+    const target = ev.target;
+    const title = target && target.closest && target.closest(".nav-files-container") ? target.closest(".nav-file-title") : null;
+    const isMobile = obsidian.Platform && obsidian.Platform.isMobile;
+    if (!title || isMobile || ev.button !== 0 || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return null;
+    if (target.closest("input, textarea, [contenteditable='true']")) return null;
+    return title.getAttribute("data-path") || null;
   }
 
-  // Menu « ••• » d'une page. Ordinateur : comme un clic dans l'explorateur (graphe centré sur la
-  // page, page à côté). Mobile : le graphe passe au premier plan, centré sur la page, sans rouvrir
+  // Vue du graphe, ouverte au besoin dans un onglet d'arrière-plan, sans passer au premier plan.
+  async graphView() {
+    const visible = this.visibleGraphViews()[0];
+    if (visible) return visible;
+    const ws = this.app.workspace;
+    let leaf = ws.getLeavesOfType(VIEW_TYPE)[0];
+    if (!leaf) {
+      leaf = ws.getLeaf("tab");
+      await leaf.setViewState({ type: VIEW_TYPE, active: false });
+    }
+    // Onglet jamais affiché depuis le démarrage : Obsidian n'a pas encore chargé sa vue.
+    if (leaf.loadIfDeferred) await leaf.loadIfDeferred();
+    for (let tries = 0; tries < 20; tries++) {
+      if (leaf.view instanceof GraphView && leaf.view.graph) return leaf.view;
+      await new Promise((resolve) => window.setTimeout(resolve, 50));
+    }
+    return null;
+  }
+
+  // Fichier choisi dans l'explorateur : le graphe se centre dessus, sa page s'ouvre par-dessus.
+  async showFile(path) {
+    const file = this.app.vault.getAbstractFileByPath(path);
+    if (!(file instanceof obsidian.TFile)) return;
+    const view = await this.graphView();
+    if (view && view.graph.selectPath) view.graph.selectPath(path);
+    await this.openOver(file, view && view.leaf);
+  }
+
+  // Menu « ••• » d'une page. Ordinateur : graphe au premier plan, centré sur la page, et page à côté. Mobile : le graphe passe au premier plan, centré sur la page, sans rouvrir
   // la page dans un nouvel onglet qui le recouvrirait.
   async openInGraph(path) {
     // Page archivée et masquée : les archives s'affichent, sinon elle n'aurait pas de point dans le graphe.
     const archives = archivesApi(this.app);
     if (archives && archives.estMasque(path)) archives.afficher(true);
     const isMobile = obsidian.Platform && obsidian.Platform.isMobile;
-    if (!isMobile) return this.showFile(path);
     const leaf = await this.activateView();
     if (leaf && this.app.workspace.setActiveLeaf) this.app.workspace.setActiveLeaf(leaf, { focus: true });
     for (let tries = 0; tries < 20; tries++) {
       const view = leaf && leaf.view;
       if (view instanceof GraphView && view.graph) {
         if (view.graph.selectPath) view.graph.selectPath(path);
+        if (!isMobile) await this.openBeside(path, leaf);
         break;
       }
       await new Promise((resolve) => window.setTimeout(resolve, 50));
@@ -2865,8 +3325,118 @@ class GrapheCoffrePlugin extends obsidian.Plugin {
     this.syncChrome();
   }
 
-  // Panneau de lecture à côté du graphe, natif d'Obsidian : un partage vertical créé une fois,
-  // puis réutilisé à chaque clic. Sur mobile, la page s'ouvre dans un nouvel onglet.
+  // Affiche un élément dans un onglet : une note telle quelle, un autre fichier par sa page (avec le bouton
+  // qui l'ouvre), un dossier par sa note s'il en a une, sinon par la liste de son contenu.
+  async openPage(leaf, target) {
+    const note = isFolder(target) ? folderNote(this.app, target) : target.extension === "md" ? target : null;
+    if (note) return leaf.openFile(note, { active: true });
+    await leaf.setViewState({ type: PAGE_TYPE, active: true, state: isFolder(target) ? { folder: target.path } : { file: target.path } });
+  }
+
+  // Bouton de la page d'un fichier : Google dans le navigateur, le reste dans Obsidian ou, à défaut, dans
+  // l'application du Mac.
+  async openFileItself(file, leaf) {
+    if (GOOGLE[extensionOf(file)]) {
+      const url = await googleUrl(this.app, file);
+      if (url) window.open(url, "_blank");
+      else new obsidian.Notice("Adresse Google introuvable pour ce fichier.");
+      return;
+    }
+    const registry = this.app.viewRegistry;
+    const known = !registry || !registry.getTypeByExtension || registry.getTypeByExtension(file.extension);
+    if (known || !this.app.openWithDefaultApp) await leaf.openFile(file, { active: true });
+    else this.app.openWithDefaultApp(file.path);
+  }
+
+  isAlive(leaf) {
+    let alive = false;
+    if (leaf) this.app.workspace.iterateAllLeaves((l) => { if (l === leaf) alive = true; });
+    return alive;
+  }
+  // Les deux onglets du module sont retrouvés après un redémarrage d'Obsidian, au lieu d'en créer d'autres.
+  rememberLeaves() {
+    if (this.app.saveLocalStorage) this.app.saveLocalStorage("graphe-coffre-onglets", { page: this.pageLeaf && this.pageLeaf.id, side: this.sideLeaf && this.sideLeaf.id });
+  }
+  recallLeaves() {
+    const ws = this.app.workspace;
+    const saved = this.app.loadLocalStorage && this.app.loadLocalStorage("graphe-coffre-onglets");
+    const find = (id) => (id && ws.getLeafById && ws.getLeafById(id)) || null;
+    if (saved) {
+      this.pageLeaf = find(saved.page);
+      this.sideLeaf = find(saved.side);
+      return;
+    }
+    // Avant la 0.18.0, le panneau de lecture n'était pas retenu : c'est le seul onglet à côté du graphe.
+    const graph = ws.getLeavesOfType(VIEW_TYPE)[0];
+    const groups = (ws.rootSplit && ws.rootSplit.children) || [];
+    const other = graph && groups.length === 2 ? groups.find((g) => g !== graph.parent) : null;
+    if (other && groups.includes(graph.parent) && other.children && other.children.length === 1) this.sideLeaf = other.children[0];
+  }
+
+  // Page en plein écran par-dessus le graphe : un onglet du même groupe, créé une fois puis réutilisé.
+  // Le graphe reste ouvert derrière, dans l'état où il est. Échap y ramène (returnToGraph).
+  async openOver(target, graphLeaf) {
+    const ws = this.app.workspace;
+    if (!graphLeaf || (obsidian.Platform && obsidian.Platform.isMobile)) return this.openPage(ws.getLeaf(true), target);
+    this.closeSide();
+    let leaf = this.pageLeaf;
+    if (!this.isAlive(leaf) || leaf.parent !== graphLeaf.parent || (leaf.getViewState && leaf.getViewState().pinned)) {
+      // Le nouvel onglet se crée dans le groupe de l'onglet actif : celui du graphe.
+      ws.setActiveLeaf(graphLeaf, { focus: false });
+      leaf = ws.getLeaf("tab");
+      this.pageLeaf = leaf;
+      this.rememberLeaves();
+    }
+    const wasShown = this.isShown(leaf);
+    await this.openPage(leaf, target);
+    ws.setActiveLeaf(leaf, { focus: false });
+    const el = leaf.containerEl;
+    if (wasShown || !el || !el.classList) return;
+    el.classList.add("graphe-page-entree");
+    window.setTimeout(() => el.classList.remove("graphe-page-entree"), 260);
+  }
+  isShown(leaf) {
+    const el = leaf && leaf.containerEl;
+    return !!el && el.isConnected !== false && el.clientWidth > 0 && el.clientHeight > 0;
+  }
+  closeSide() {
+    const side = this.sideLeaf;
+    this.sideLeaf = null;
+    if (this.isAlive(side) && !(side.getViewState && side.getViewState().pinned)) side.detach();
+  }
+  // Onglet qui recouvre le graphe : affiché dans le même groupe d'onglets que lui, qu'il vienne de l'explorateur,
+  // d'un lien ou de la recherche. null si le graphe est visible, ou s'il est ouvert dans un autre groupe.
+  pageOverGraph() {
+    const ws = this.app.workspace;
+    if (this.visibleGraphViews().length) return null;
+    const groups = ws.getLeavesOfType(VIEW_TYPE).map((l) => l.parent).filter(Boolean);
+    let page = null;
+    if (groups.length) ws.iterateAllLeaves((l) => { if (!page && groups.includes(l.parent) && this.isShown(l)) page = l; });
+    return page;
+  }
+
+  // Retour au graphe, d'où que l'on vienne : au premier plan, en vue globale, plus rien de sélectionné, et
+  // le clavier dans le graphe.
+  async returnToGraph() {
+    this.closeSide();
+    const leaf = await this.activateView();
+    const view = leaf && leaf.view instanceof GraphView ? leaf.view : null;
+    if (!view || !view.graph) return null;
+    if (view.graph.isSettingsOpen && view.graph.isSettingsOpen()) view.graph.toggleSettings(false);
+    view.graph.resetView();
+    if (this.app.workspace.setActiveLeaf) this.app.workspace.setActiveLeaf(leaf, { focus: false });
+    view.focusStage();
+    return view;
+  }
+
+  // Panneau de droite du module « Index du coffre » : propriétés d'un dossier (si sa version le permet).
+  showProperties(path) {
+    const api = indexApi(this.app);
+    if (api && typeof api.montrer === "function") api.montrer(path);
+  }
+
+  // Clic sur un point du graphe : page à côté de lui, dans un partage vertical créé une fois, puis réutilisé.
+  // Sur mobile, elle s'ouvre dans un nouvel onglet.
   async openBeside(path, graphLeaf) {
     const file = this.app.vault.getAbstractFileByPath(path);
     if (!(file instanceof obsidian.TFile)) return;
@@ -2876,31 +3446,41 @@ class GrapheCoffrePlugin extends obsidian.Plugin {
       // Le nouvel onglet devient l'onglet actif : sans cela, le graphe restait « actif » sur mobile
       // et sa couleur de fond recouvrait la page ouverte (contenu tout noir sur iPhone).
       const leaf = ws.getLeaf(true);
-      await leaf.openFile(file, { active: true });
+      await this.openPage(leaf, file);
       if (ws.setActiveLeaf) ws.setActiveLeaf(leaf, { focus: true });
       this.syncChrome();
       return;
     }
-    let side = this.sideLeaf;
-    let alive = false;
-    if (side && side !== graphLeaf) ws.iterateAllLeaves((l) => { if (l === side) alive = true; });
-    if (!alive) {
-      side = ws.createLeafBySplit(graphLeaf, "vertical");
-      this.sideLeaf = side;
+    if (this.sideLeaf === graphLeaf || !this.isAlive(this.sideLeaf)) {
+      this.sideLeaf = ws.createLeafBySplit(graphLeaf, "vertical");
+      this.rememberLeaves();
     }
-    await side.openFile(file, { active: true });
+    await this.openPage(this.sideLeaf, file);
+    // Le clavier quitte l'éditeur : sans cela, une touche tapée devant le graphe écrirait dans la note ouverte
+    // à côté. Celle-ci reste l'onglet actif, suivi par le panneau « Propriétés et rétroliens ».
+    const typing = typeof document !== "undefined" ? document.activeElement : null;
+    const el = this.sideLeaf.containerEl;
+    if (typing && typing.blur && el && el.contains && el.contains(typing)) typing.blur();
   }
 
-  // Ouvre ou ramène le graphe, puis applique le focus (chemin vide : vue d'ensemble). Un second
-  // clic sur le même dossier garde le focus.
+  // Dossier choisi dans l'explorateur : le graphe se centre dessus, sa page s'ouvre par-dessus. Chemin
+  // vide : vue d'ensemble. Sur mobile, le graphe passe au premier plan, sans page.
   async showFolder(path) {
+    const isMobile = obsidian.Platform && obsidian.Platform.isMobile;
+    const folder = path ? this.app.vault.getAbstractFileByPath(path) : null;
+    if (path && !isMobile && isFolder(folder)) {
+      const view = await this.graphView();
+      if (view) view.graph.focusFolder(path, true);
+      await this.openOver(folder, view && view.leaf);
+      this.showProperties(path);
+      return;
+    }
     const visible = this.visibleGraphViews();
     if (visible.length > 0) {
       for (const view of visible) view.graph.focusFolder(path, true);
       return;
     }
     const leaf = await this.activateView();
-    const isMobile = obsidian.Platform && obsidian.Platform.isMobile;
     if (isMobile && this.app.workspace.leftSplit && this.app.workspace.leftSplit.collapse) this.app.workspace.leftSplit.collapse();
     // Onglet tout juste créé : on laisse au graphe le temps de se construire.
     for (let tries = 0; tries < 20; tries++) {
@@ -2913,14 +3493,30 @@ class GrapheCoffrePlugin extends obsidian.Plugin {
     }
   }
 
-  // Échap : ferme les réglages s'ils sont ouverts, sinon remet la vue par défaut. Pris en compte
-  // quand le clavier est dans le graphe, dans l'explorateur de fichiers (après un clic sur un
-  // dossier) ou nulle part en particulier ; jamais dans une note, un champ ou une fenêtre modale.
+  // Échap ramène au graphe, en vue globale et sans sélection : depuis la page qui le recouvre, même
+  // pendant qu'on y écrit, et depuis le panneau d'à côté, qui se ferme. Dans le graphe, les réglages ouverts
+  // se ferment d'abord. Une fenêtre, un menu, une liste de suggestions ou un champ gardent leur Échap.
   onKeyDown(ev) {
     if (!ev || ev.key !== "Escape" || ev.defaultPrevented || ev.isComposing) return;
     const doc = typeof document !== "undefined" ? document : null;
     if (doc && doc.querySelector && doc.querySelector(".modal-container, .suggestion-container, .menu")) return;
     const target = ev.target;
+    const inside = (leaf) => !!(target && leaf && leaf.containerEl && leaf.containerEl.contains && leaf.containerEl.contains(target));
+    const page = this.pageOverGraph();
+    const side = !page && this.isAlive(this.sideLeaf) && inside(this.sideLeaf) ? this.sideLeaf : null;
+    if (page || side) {
+      const field = target && target.closest && target.closest("input, textarea, select, .inline-title, .view-header-title, .is-being-renamed");
+      if (field) {
+        // Premier Échap : le champ (recherche dans la page, propriété, titre) ; le suivant ramène au graphe.
+        if (inside(page || side) && field.blur) window.setTimeout(() => field.blur(), 0);
+        return;
+      }
+      if (this.app.vault.getConfig && this.app.vault.getConfig("vimMode") && target && target.closest && target.closest(".cm-editor")) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      this.returnToGraph();
+      return;
+    }
     const views = this.visibleGraphViews();
     if (!views.length) return;
     const inGraph = (v) => !!(target && v.containerEl && v.containerEl.contains && v.containerEl.contains(target));
@@ -2930,9 +3526,11 @@ class GrapheCoffrePlugin extends obsidian.Plugin {
     for (const view of views) {
       if (!(inGraph(view) || inExplorer || isBody)) continue;
       const g = view.graph;
-      const busy = (g.isSettingsOpen && g.isSettingsOpen()) || (g.hasFocus && g.hasFocus()) || inGraph(view);
+      const busy = (g.isSettingsOpen && g.isSettingsOpen()) || (g.hasFocus && g.hasFocus()) || inGraph(view) || this.isAlive(this.sideLeaf);
       if (!busy) continue;
+      const settings = g.isSettingsOpen && g.isSettingsOpen();
       view.onEscape();
+      if (!settings) this.closeSide();
       handled = true;
     }
     if (handled) {
@@ -3011,7 +3609,7 @@ class GrapheCoffrePlugin extends obsidian.Plugin {
     if (this.saveTimer !== null) {
       window.clearTimeout(this.saveTimer);
       this.saveTimer = null;
-      this.saveData({ settings: this.settings });
+      this.saveData({ settings: this.settings, whiteLinks: true });
     }
   }
 
@@ -3022,7 +3620,7 @@ class GrapheCoffrePlugin extends obsidian.Plugin {
     if (this.saveTimer !== null) window.clearTimeout(this.saveTimer);
     this.saveTimer = window.setTimeout(() => {
       this.saveTimer = null;
-      this.saveData({ settings: this.settings });
+      this.saveData({ settings: this.settings, whiteLinks: true });
     }, 600);
   }
 
@@ -3059,15 +3657,8 @@ class GrapheCoffrePlugin extends obsidian.Plugin {
     this.app.workspace.revealLeaf(leaf);
     return leaf;
   }
-
-  // Ouvre une note ou un fichier dans un nouvel onglet (un fichier Google s'ouvre alors dans Google).
-  async openPath(path) {
-    const file = this.app.vault.getAbstractFileByPath(path);
-    if (!(file instanceof obsidian.TFile)) return;
-    await this.app.workspace.getLeaf(true).openFile(file);
-  }
 }
 
 module.exports = GrapheCoffrePlugin;
 module.exports.default = GrapheCoffrePlugin;
-module.exports.__internals = { VIEW_TYPE, collectVaultFiles, signature, GraphView, NeuronGraph };
+module.exports.__internals = { VIEW_TYPE, PAGE_TYPE, collectVaultFiles, signature, googleUrlFromStub, GraphView, PageView, NeuronGraph };

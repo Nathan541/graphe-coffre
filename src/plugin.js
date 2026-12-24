@@ -5,19 +5,62 @@
 const obsidian = require("obsidian");
 
 const VIEW_TYPE = "graphe-coffre-view";
-const EXCLUDED = new Set(["Index du coffre.md"]);
+const PAGE_TYPE = "graphe-coffre-page";
 const REFRESH_DELAY_MS = 1500;
 // Index écrit par le module « Index du coffre ». Les notes, les PDF et les images décrits dans
 // « Métadonnées des fichiers.json » y ont leurs liens sortants (venus de leurs propriétés, ex. personnes).
 const INDEX_JSON = "Index du coffre.json";
+// Fichiers absents du graphe (ils restent dans l'explorateur) : l'index du coffre, dans ses deux formats.
+const EXCLUDED = new Set(["Index du coffre.md", INDEX_JSON]);
 
 // Archives (propriété « état » = « Archivé ») : le module « Index du coffre » 0.19.0 ou plus sait lesquelles
 // sont masquées. Sans lui, le graphe montre tout et n'a pas de bouton.
 const ARCHIVES_EVENT = "index-coffre:archives";
-function archivesApi(app) {
+function indexApi(app) {
   const p = app.plugins && app.plugins.plugins && app.plugins.plugins["index-coffre"];
-  return (p && p.api && p.api.archives) || null;
+  return (p && p.api) || null;
 }
+function archivesApi(app) {
+  const api = indexApi(app);
+  return (api && api.archives) || null;
+}
+
+// Fichiers Google : sur le Mac, Google Drive n'en dépose que l'adresse (un petit fichier JSON).
+const GOOGLE = {
+  gdoc: { label: "Google Docs", icon: "file-text", base: "https://docs.google.com/document/d/" },
+  gsheet: { label: "Google Sheets", icon: "table", base: "https://docs.google.com/spreadsheets/d/" },
+  gslides: { label: "Google Slides", icon: "presentation", base: "https://docs.google.com/presentation/d/" },
+  gform: { label: "Google Forms", icon: "list-checks", base: "https://docs.google.com/forms/d/" },
+  gdraw: { label: "Google Drawings", icon: "pencil", base: "https://docs.google.com/drawings/d/" }
+};
+const IMAGES = new Set(["png", "jpg", "jpeg", "gif", "svg", "webp", "avif", "bmp"]);
+const extensionOf = (file) => String(file.extension || "").toLowerCase();
+
+function googleUrlFromStub(text, info) {
+  let data;
+  try {
+    data = JSON.parse(text);
+  } catch (err) {
+    return null;
+  }
+  if (!data || typeof data !== "object") return null;
+  if (typeof data.url === "string" && /^https:\/\/(docs|drive)\.google\.com\//.test(data.url)) return data.url;
+  return typeof data.doc_id === "string" && /^[\w-]+$/.test(data.doc_id) ? `${info.base}${data.doc_id}/edit` : null;
+}
+// Adresse Google d'un fichier, ou null. Le module « Liens fichiers Google » la connaît parfois déjà.
+async function googleUrl(app, file) {
+  const info = GOOGLE[extensionOf(file)];
+  if (!info) return null;
+  const links = app.plugins && app.plugins.plugins && app.plugins.plugins["google-files-links"];
+  const known = links && links.resolveUrlForPath ? links.resolveUrlForPath(file.path) : null;
+  return known || googleUrlFromStub(await app.vault.read(file), info);
+}
+// Note d'un dossier : celle qui porte son nom, posée dedans (« Appli recettes/Appli recettes.md »).
+function folderNote(app, folder) {
+  const note = app.vault.getAbstractFileByPath(`${folder.path}/${folder.name}.md`);
+  return note instanceof obsidian.TFile ? note : null;
+}
+const isFolder = (f) => !!f && Array.isArray(f.children);
 
 // Lit « Index du coffre.json » et renvoie Map(chemin du fichier → [chemins liés]) pour les notes et
 // les autres fichiers. Map vide si l'index est absent ou illisible (le graphe reste utilisable).
@@ -107,6 +150,8 @@ class GraphView extends obsidian.ItemView {
     this.contentEl.empty();
     this.contentEl.addClass("graphe-coffre-content");
     this.stage = this.contentEl.createDiv({ cls: "graphe-coffre-stage" });
+    // Reçoit le clavier au retour d'une page (Échap), pour que les touches suivantes visent le graphe.
+    this.stage.tabIndex = -1;
     this.render();
   }
   async onClose() {
@@ -126,6 +171,9 @@ class GraphView extends obsidian.ItemView {
     const archives = archivesApi(this.app);
     if (archives) menu.addItem((item) => item.setTitle(archives.affichees ? "Masquer les archives" : "Afficher les archives").setIcon("archive").onClick(() => archives.afficher()));
     menu.addItem((item) => item.setTitle("Réglages du graphe").setIcon("settings").onClick(() => g.toggleSettings(true)));
+  }
+  focusStage() {
+    if (this.stage && this.stage.focus) this.stage.focus({ preventScroll: true });
   }
   onEscape() {
     const g = this.graph;
@@ -156,7 +204,10 @@ class GraphView extends obsidian.ItemView {
       onSettingsChange: (next) => this.plugin.saveSettings(next),
       onOpen: (node) => this.plugin.openBeside(node.path, this.leaf),
       onSelect: (node) => this.plugin.openBeside(node.path, this.leaf),
-      onFolder: (node) => this.plugin.revealFolder(node.path),
+      onFolder: (node) => {
+        this.plugin.revealFolder(node.path);
+        this.plugin.showProperties(node.path);
+      },
       archivesShown: shown,
       onArchives: () => {
         const api = archivesApi(app);
@@ -170,15 +221,128 @@ class GraphView extends obsidian.ItemView {
   }
 }
 
+// Page d'un élément qui n'est pas une note : un fichier (Google Sheets, PDF, image…) avec un bouton qui
+// l'ouvre, ou un dossier sans note avec son contenu. C'est une vue de fichier : le panneau « Propriétés et
+// rétroliens » la suit comme il suit une note.
+class PageView extends obsidian.FileView {
+  constructor(leaf, plugin) {
+    super(leaf);
+    this.plugin = plugin;
+    this.allowNoFile = true;
+    this.navigation = true;
+    this.folderPath = null;
+  }
+  getViewType() {
+    return PAGE_TYPE;
+  }
+  folder() {
+    const f = this.folderPath ? this.app.vault.getAbstractFileByPath(this.folderPath) : null;
+    return isFolder(f) ? f : null;
+  }
+  getDisplayText() {
+    if (this.file) return this.file.basename;
+    return this.folderPath ? this.folderPath.slice(this.folderPath.lastIndexOf("/") + 1) : "Page";
+  }
+  getIcon() {
+    if (!this.file) return "folder";
+    const google = GOOGLE[extensionOf(this.file)];
+    return google ? google.icon : IMAGES.has(extensionOf(this.file)) ? "image" : "file";
+  }
+  getState() {
+    const state = super.getState() || {};
+    if (!this.file && this.folderPath) state.folder = this.folderPath;
+    return state;
+  }
+  async setState(state, result) {
+    this.folderPath = (state && !state.file && state.folder) || null;
+    await super.setState(state, result);
+    this.draw();
+  }
+  async onOpen() {
+    const redraw = () => this.draw();
+    this.registerEvent(this.app.vault.on("create", redraw));
+    this.registerEvent(this.app.vault.on("delete", redraw));
+    this.registerEvent(this.app.vault.on("rename", (f, before) => {
+      if (this.folderPath && isFolder(f) && (this.folderPath === before || this.folderPath.startsWith(`${before}/`))) this.folderPath = f.path + this.folderPath.slice(before.length);
+      this.draw();
+    }));
+    this.registerEvent(this.app.workspace.on(ARCHIVES_EVENT, redraw));
+  }
+  async onUnloadFile() {
+    this.contentEl.empty();
+  }
+  draw() {
+    const root = this.contentEl;
+    root.empty();
+    root.addClass("graphe-page");
+    // Obsidian écrit le titre de l'en-tête avant de connaître le dossier affiché.
+    if (this.titleEl && !this.file) this.titleEl.textContent = this.getDisplayText();
+    const folder = this.folder();
+    if (!this.file && !folder) return;
+    const target = this.file || folder;
+    const sheet = root.createDiv({ cls: "graphe-page-feuille" });
+    const parent = target.parent && target.parent.path && target.parent.path !== "/" ? target.parent.path.split("/").join(" / ") : "";
+    const google = this.file ? GOOGLE[extensionOf(this.file)] : null;
+    const kind = folder ? "Dossier" : google ? google.label : `Fichier ${String(this.file.extension || "").toUpperCase()}`.trim();
+    const kicker = sheet.createDiv({ cls: "graphe-page-type" });
+    kicker.createSpan({ text: kind });
+    if (parent) kicker.createSpan({ cls: "graphe-page-chemin", text: parent });
+    sheet.createEl("h1", { cls: "graphe-page-titre", text: this.getDisplayText() });
+    if (folder) this.drawFolder(sheet, folder);
+    else this.drawFile(sheet, this.file, google);
+  }
+  drawFile(sheet, file, google) {
+    const api = indexApi(this.app);
+    const props = (api && api.dansLeJson && api.dansLeJson(file.path)) || {};
+    if (typeof props.resume === "string" && props.resume.trim()) sheet.createEl("p", { cls: "graphe-page-resume", text: props.resume });
+    const button = sheet.createEl("button", { cls: "mod-cta graphe-page-ouvrir", text: google ? `Ouvrir dans ${google.label}` : "Ouvrir le fichier" });
+    button.addEventListener("click", () => this.plugin.openFileItself(file, this.leaf));
+    if (!IMAGES.has(extensionOf(file))) return;
+    const img = sheet.createEl("img", { cls: "graphe-page-image" });
+    img.alt = file.basename;
+    img.src = this.app.vault.getResourcePath(file);
+  }
+  drawFolder(sheet, folder) {
+    const archives = archivesApi(this.app);
+    const all = folder.children;
+    const shown = all.filter((f) => !(archives && archives.estMasque(f.path)));
+    const name = (f) => (isFolder(f) || f.extension !== "md" ? f.name : f.basename);
+    shown.sort((a, b) => isFolder(b) - isFolder(a) || name(a).localeCompare(name(b), "fr", { numeric: true, sensitivity: "base" }));
+    const list = sheet.createDiv({ cls: "graphe-page-liste" });
+    for (const f of shown) {
+      const row = list.createEl("button", { cls: "graphe-page-ligne" });
+      const icon = row.createSpan({ cls: "graphe-page-icone" });
+      const google = isFolder(f) ? null : GOOGLE[extensionOf(f)];
+      obsidian.setIcon(icon, isFolder(f) ? "folder" : google ? google.icon : IMAGES.has(extensionOf(f)) ? "image" : f.extension === "md" ? "file-text" : "file");
+      row.createSpan({ text: name(f) });
+      row.addEventListener("click", () => (isFolder(f) ? this.plugin.showFolder(f.path) : this.plugin.showFile(f.path)));
+    }
+    const masked = all.length - shown.length;
+    if (!shown.length || masked) {
+      const text = masked ? `${masked} ${masked > 1 ? "éléments archivés masqués" : "élément archivé masqué"}` : "Dossier vide";
+      sheet.createEl("p", { cls: "graphe-page-resume", text });
+    }
+  }
+}
+
 class GrapheCoffrePlugin extends obsidian.Plugin {
   async onload() {
     this.timer = null;
+    // Onglet des pages ouvertes par-dessus le graphe, et panneau de lecture à côté de lui.
+    this.pageLeaf = null;
     this.sideLeaf = null;
     this.saveTimer = null;
     this.fileLinks = new Map();
     const stored = await this.loadData();
-    this.settings = NeuronGraph.sanitizeSettings(stored && stored.settings);
+    const saved = Object.assign({}, stored && stored.settings);
+    // Opacités réglées pour les liaisons en couleur, avant la 0.18.0 : trop faibles pour du blanc.
+    if (!(stored && stored.whiteLinks)) {
+      delete saved.linkOpacity;
+      delete saved.pageLinks;
+    }
+    this.settings = NeuronGraph.sanitizeSettings(saved);
     this.registerView(VIEW_TYPE, (leaf) => new GraphView(leaf, this));
+    this.registerView(PAGE_TYPE, (leaf) => new PageView(leaf, this));
     this.addRibbonIcon("orbit", "Graphe du coffre", () => this.activateView());
     this.addCommand({ id: "ouvrir", name: "Ouvrir le graphe du coffre", callback: () => this.activateView() });
     // Menu « ••• » en haut d'une page : « Ouvrir dans le graphe » centre le graphe sur cette page.
@@ -187,6 +351,7 @@ class GrapheCoffrePlugin extends obsidian.Plugin {
       menu.addItem((item) => item.setTitle("Ouvrir dans le graphe").setIcon("orbit").onClick(() => this.openInGraph(file.path)));
     }));
     this.app.workspace.onLayoutReady(() => {
+      this.recallLeaves();
       const refresh = () => this.scheduleRefresh();
       this.registerEvent(this.app.vault.on("create", refresh));
       this.registerEvent(this.app.vault.on("delete", refresh));
@@ -213,14 +378,20 @@ class GrapheCoffrePlugin extends obsidian.Plugin {
     // Clic sur un dossier dans l'explorateur de fichiers : le graphe ouvert fait le focus dessus.
     if (typeof document !== "undefined") {
       this.registerDomEvent(document, "click", (ev) => this.onExplorerClick(ev), true);
+      // Fichier Google : le module « Liens fichiers Google » l'ouvrirait aussitôt dans le navigateur, au même
+      // clic. Il laisse passer un clic déjà pris en charge : celui-ci est marqué avant qu'il ne le voie.
+      this.registerDomEvent(window, "click", (ev) => {
+        const path = this.explorerFile(ev);
+        if (path && GOOGLE[path.slice(path.lastIndexOf(".") + 1).toLowerCase()]) ev.preventDefault();
+      }, true);
       this.registerDomEvent(document, "keydown", (ev) => this.onKeyDown(ev), true);
     }
   }
 
   // Explorateur de fichiers :
-  // - clic sur un dossier : le graphe s'ouvre (ou revient au premier plan) centré sur ce dossier ;
+  // - clic sur un fichier ou un dossier : le graphe se centre dessus et sa page s'ouvre en plein écran,
+  //   par-dessus le graphe ;
   // - clic dans le vide de l'explorateur, hors de tout dossier ou fichier : vue d'ensemble du coffre.
-  // - clic sur un fichier : la page s'affiche à côté du graphe, centré sur elle.
   // La flèche qui déplie ou replie un dossier garde son seul rôle.
   onExplorerClick(ev) {
     const target = ev.target;
@@ -230,54 +401,75 @@ class GrapheCoffrePlugin extends obsidian.Plugin {
     if (target.closest(".nav-folder-collapse-indicator, .collapse-icon")) return;
     const title = target.closest(".nav-folder-title");
     const path = title ? title.getAttribute("data-path") : null;
-    if (title && path && path !== "/") return this.showFolder(path);
-    // Clic simple sur un fichier (ordinateur) : la page s'ouvre à côté du graphe, centré sur elle.
-    // Cmd, Ctrl, Maj, Alt, un renommage en cours ou le mobile gardent le comportement d'Obsidian.
-    const fileTitle = target.closest(".nav-file-title");
-    if (fileTitle) {
-      const isMobile = obsidian.Platform && obsidian.Platform.isMobile;
-      const filePath = fileTitle.getAttribute("data-path");
-      if (isMobile || !filePath || ev.button !== 0 || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
-      if (target.closest("input, textarea, [contenteditable='true']")) return;
+    if (title && path && path !== "/") {
+      // Renommage, sélection de plusieurs éléments (Cmd, Maj, module « Sélection multiple ») : rien ne s'ouvre.
+      if (target.closest("input, textarea, [contenteditable='true'], .ms-mode") || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
+      return this.showFolder(path);
+    }
+    // Clic simple sur un fichier (ordinateur) : la page s'ouvre par-dessus le graphe, centré sur elle.
+    if (target.closest(".nav-file-title")) {
+      const file = this.explorerFile(ev);
+      if (!file) return;
       ev.preventDefault();
       ev.stopPropagation();
-      return this.showFile(filePath);
+      return this.showFile(file);
     }
     if (title || !target.closest(".tree-item-self, .nav-file-title")) return this.showFolder("");
   }
 
-  // Ouvre ou ramène le graphe, le centre sur le fichier, et affiche la page dans le panneau d'à côté.
-  async showFile(path) {
-    let view = this.visibleGraphViews()[0];
-    if (!view) {
-      const leaf = await this.activateView();
-      for (let tries = 0; tries < 20; tries++) {
-        if (leaf && leaf.view instanceof GraphView && leaf.view.graph) {
-          view = leaf.view;
-          break;
-        }
-        await new Promise((resolve) => window.setTimeout(resolve, 50));
-      }
-    }
-    if (view && view.graph && view.graph.selectPath) view.graph.selectPath(path);
-    await this.openBeside(path, view ? view.leaf : null);
+  // Chemin du fichier de l'explorateur visé par un clic simple, ou null. Cmd, Ctrl, Maj, Alt, un renommage en
+  // cours ou le mobile gardent le comportement d'Obsidian.
+  explorerFile(ev) {
+    const target = ev.target;
+    const title = target && target.closest && target.closest(".nav-files-container") ? target.closest(".nav-file-title") : null;
+    const isMobile = obsidian.Platform && obsidian.Platform.isMobile;
+    if (!title || isMobile || ev.button !== 0 || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return null;
+    if (target.closest("input, textarea, [contenteditable='true']")) return null;
+    return title.getAttribute("data-path") || null;
   }
 
-  // Menu « ••• » d'une page. Ordinateur : comme un clic dans l'explorateur (graphe centré sur la
-  // page, page à côté). Mobile : le graphe passe au premier plan, centré sur la page, sans rouvrir
+  // Vue du graphe, ouverte au besoin dans un onglet d'arrière-plan, sans passer au premier plan.
+  async graphView() {
+    const visible = this.visibleGraphViews()[0];
+    if (visible) return visible;
+    const ws = this.app.workspace;
+    let leaf = ws.getLeavesOfType(VIEW_TYPE)[0];
+    if (!leaf) {
+      leaf = ws.getLeaf("tab");
+      await leaf.setViewState({ type: VIEW_TYPE, active: false });
+    }
+    // Onglet jamais affiché depuis le démarrage : Obsidian n'a pas encore chargé sa vue.
+    if (leaf.loadIfDeferred) await leaf.loadIfDeferred();
+    for (let tries = 0; tries < 20; tries++) {
+      if (leaf.view instanceof GraphView && leaf.view.graph) return leaf.view;
+      await new Promise((resolve) => window.setTimeout(resolve, 50));
+    }
+    return null;
+  }
+
+  // Fichier choisi dans l'explorateur : le graphe se centre dessus, sa page s'ouvre par-dessus.
+  async showFile(path) {
+    const file = this.app.vault.getAbstractFileByPath(path);
+    if (!(file instanceof obsidian.TFile)) return;
+    const view = await this.graphView();
+    if (view && view.graph.selectPath) view.graph.selectPath(path);
+    await this.openOver(file, view && view.leaf);
+  }
+
+  // Menu « ••• » d'une page. Ordinateur : graphe au premier plan, centré sur la page, et page à côté. Mobile : le graphe passe au premier plan, centré sur la page, sans rouvrir
   // la page dans un nouvel onglet qui le recouvrirait.
   async openInGraph(path) {
     // Page archivée et masquée : les archives s'affichent, sinon elle n'aurait pas de point dans le graphe.
     const archives = archivesApi(this.app);
     if (archives && archives.estMasque(path)) archives.afficher(true);
     const isMobile = obsidian.Platform && obsidian.Platform.isMobile;
-    if (!isMobile) return this.showFile(path);
     const leaf = await this.activateView();
     if (leaf && this.app.workspace.setActiveLeaf) this.app.workspace.setActiveLeaf(leaf, { focus: true });
     for (let tries = 0; tries < 20; tries++) {
       const view = leaf && leaf.view;
       if (view instanceof GraphView && view.graph) {
         if (view.graph.selectPath) view.graph.selectPath(path);
+        if (!isMobile) await this.openBeside(path, leaf);
         break;
       }
       await new Promise((resolve) => window.setTimeout(resolve, 50));
@@ -285,8 +477,118 @@ class GrapheCoffrePlugin extends obsidian.Plugin {
     this.syncChrome();
   }
 
-  // Panneau de lecture à côté du graphe, natif d'Obsidian : un partage vertical créé une fois,
-  // puis réutilisé à chaque clic. Sur mobile, la page s'ouvre dans un nouvel onglet.
+  // Affiche un élément dans un onglet : une note telle quelle, un autre fichier par sa page (avec le bouton
+  // qui l'ouvre), un dossier par sa note s'il en a une, sinon par la liste de son contenu.
+  async openPage(leaf, target) {
+    const note = isFolder(target) ? folderNote(this.app, target) : target.extension === "md" ? target : null;
+    if (note) return leaf.openFile(note, { active: true });
+    await leaf.setViewState({ type: PAGE_TYPE, active: true, state: isFolder(target) ? { folder: target.path } : { file: target.path } });
+  }
+
+  // Bouton de la page d'un fichier : Google dans le navigateur, le reste dans Obsidian ou, à défaut, dans
+  // l'application du Mac.
+  async openFileItself(file, leaf) {
+    if (GOOGLE[extensionOf(file)]) {
+      const url = await googleUrl(this.app, file);
+      if (url) window.open(url, "_blank");
+      else new obsidian.Notice("Adresse Google introuvable pour ce fichier.");
+      return;
+    }
+    const registry = this.app.viewRegistry;
+    const known = !registry || !registry.getTypeByExtension || registry.getTypeByExtension(file.extension);
+    if (known || !this.app.openWithDefaultApp) await leaf.openFile(file, { active: true });
+    else this.app.openWithDefaultApp(file.path);
+  }
+
+  isAlive(leaf) {
+    let alive = false;
+    if (leaf) this.app.workspace.iterateAllLeaves((l) => { if (l === leaf) alive = true; });
+    return alive;
+  }
+  // Les deux onglets du module sont retrouvés après un redémarrage d'Obsidian, au lieu d'en créer d'autres.
+  rememberLeaves() {
+    if (this.app.saveLocalStorage) this.app.saveLocalStorage("graphe-coffre-onglets", { page: this.pageLeaf && this.pageLeaf.id, side: this.sideLeaf && this.sideLeaf.id });
+  }
+  recallLeaves() {
+    const ws = this.app.workspace;
+    const saved = this.app.loadLocalStorage && this.app.loadLocalStorage("graphe-coffre-onglets");
+    const find = (id) => (id && ws.getLeafById && ws.getLeafById(id)) || null;
+    if (saved) {
+      this.pageLeaf = find(saved.page);
+      this.sideLeaf = find(saved.side);
+      return;
+    }
+    // Avant la 0.18.0, le panneau de lecture n'était pas retenu : c'est le seul onglet à côté du graphe.
+    const graph = ws.getLeavesOfType(VIEW_TYPE)[0];
+    const groups = (ws.rootSplit && ws.rootSplit.children) || [];
+    const other = graph && groups.length === 2 ? groups.find((g) => g !== graph.parent) : null;
+    if (other && groups.includes(graph.parent) && other.children && other.children.length === 1) this.sideLeaf = other.children[0];
+  }
+
+  // Page en plein écran par-dessus le graphe : un onglet du même groupe, créé une fois puis réutilisé.
+  // Le graphe reste ouvert derrière, dans l'état où il est. Échap y ramène (returnToGraph).
+  async openOver(target, graphLeaf) {
+    const ws = this.app.workspace;
+    if (!graphLeaf || (obsidian.Platform && obsidian.Platform.isMobile)) return this.openPage(ws.getLeaf(true), target);
+    this.closeSide();
+    let leaf = this.pageLeaf;
+    if (!this.isAlive(leaf) || leaf.parent !== graphLeaf.parent || (leaf.getViewState && leaf.getViewState().pinned)) {
+      // Le nouvel onglet se crée dans le groupe de l'onglet actif : celui du graphe.
+      ws.setActiveLeaf(graphLeaf, { focus: false });
+      leaf = ws.getLeaf("tab");
+      this.pageLeaf = leaf;
+      this.rememberLeaves();
+    }
+    const wasShown = this.isShown(leaf);
+    await this.openPage(leaf, target);
+    ws.setActiveLeaf(leaf, { focus: false });
+    const el = leaf.containerEl;
+    if (wasShown || !el || !el.classList) return;
+    el.classList.add("graphe-page-entree");
+    window.setTimeout(() => el.classList.remove("graphe-page-entree"), 260);
+  }
+  isShown(leaf) {
+    const el = leaf && leaf.containerEl;
+    return !!el && el.isConnected !== false && el.clientWidth > 0 && el.clientHeight > 0;
+  }
+  closeSide() {
+    const side = this.sideLeaf;
+    this.sideLeaf = null;
+    if (this.isAlive(side) && !(side.getViewState && side.getViewState().pinned)) side.detach();
+  }
+  // Onglet qui recouvre le graphe : affiché dans le même groupe d'onglets que lui, qu'il vienne de l'explorateur,
+  // d'un lien ou de la recherche. null si le graphe est visible, ou s'il est ouvert dans un autre groupe.
+  pageOverGraph() {
+    const ws = this.app.workspace;
+    if (this.visibleGraphViews().length) return null;
+    const groups = ws.getLeavesOfType(VIEW_TYPE).map((l) => l.parent).filter(Boolean);
+    let page = null;
+    if (groups.length) ws.iterateAllLeaves((l) => { if (!page && groups.includes(l.parent) && this.isShown(l)) page = l; });
+    return page;
+  }
+
+  // Retour au graphe, d'où que l'on vienne : au premier plan, en vue globale, plus rien de sélectionné, et
+  // le clavier dans le graphe.
+  async returnToGraph() {
+    this.closeSide();
+    const leaf = await this.activateView();
+    const view = leaf && leaf.view instanceof GraphView ? leaf.view : null;
+    if (!view || !view.graph) return null;
+    if (view.graph.isSettingsOpen && view.graph.isSettingsOpen()) view.graph.toggleSettings(false);
+    view.graph.resetView();
+    if (this.app.workspace.setActiveLeaf) this.app.workspace.setActiveLeaf(leaf, { focus: false });
+    view.focusStage();
+    return view;
+  }
+
+  // Panneau de droite du module « Index du coffre » : propriétés d'un dossier (si sa version le permet).
+  showProperties(path) {
+    const api = indexApi(this.app);
+    if (api && typeof api.montrer === "function") api.montrer(path);
+  }
+
+  // Clic sur un point du graphe : page à côté de lui, dans un partage vertical créé une fois, puis réutilisé.
+  // Sur mobile, elle s'ouvre dans un nouvel onglet.
   async openBeside(path, graphLeaf) {
     const file = this.app.vault.getAbstractFileByPath(path);
     if (!(file instanceof obsidian.TFile)) return;
@@ -296,31 +598,41 @@ class GrapheCoffrePlugin extends obsidian.Plugin {
       // Le nouvel onglet devient l'onglet actif : sans cela, le graphe restait « actif » sur mobile
       // et sa couleur de fond recouvrait la page ouverte (contenu tout noir sur iPhone).
       const leaf = ws.getLeaf(true);
-      await leaf.openFile(file, { active: true });
+      await this.openPage(leaf, file);
       if (ws.setActiveLeaf) ws.setActiveLeaf(leaf, { focus: true });
       this.syncChrome();
       return;
     }
-    let side = this.sideLeaf;
-    let alive = false;
-    if (side && side !== graphLeaf) ws.iterateAllLeaves((l) => { if (l === side) alive = true; });
-    if (!alive) {
-      side = ws.createLeafBySplit(graphLeaf, "vertical");
-      this.sideLeaf = side;
+    if (this.sideLeaf === graphLeaf || !this.isAlive(this.sideLeaf)) {
+      this.sideLeaf = ws.createLeafBySplit(graphLeaf, "vertical");
+      this.rememberLeaves();
     }
-    await side.openFile(file, { active: true });
+    await this.openPage(this.sideLeaf, file);
+    // Le clavier quitte l'éditeur : sans cela, une touche tapée devant le graphe écrirait dans la note ouverte
+    // à côté. Celle-ci reste l'onglet actif, suivi par le panneau « Propriétés et rétroliens ».
+    const typing = typeof document !== "undefined" ? document.activeElement : null;
+    const el = this.sideLeaf.containerEl;
+    if (typing && typing.blur && el && el.contains && el.contains(typing)) typing.blur();
   }
 
-  // Ouvre ou ramène le graphe, puis applique le focus (chemin vide : vue d'ensemble). Un second
-  // clic sur le même dossier garde le focus.
+  // Dossier choisi dans l'explorateur : le graphe se centre dessus, sa page s'ouvre par-dessus. Chemin
+  // vide : vue d'ensemble. Sur mobile, le graphe passe au premier plan, sans page.
   async showFolder(path) {
+    const isMobile = obsidian.Platform && obsidian.Platform.isMobile;
+    const folder = path ? this.app.vault.getAbstractFileByPath(path) : null;
+    if (path && !isMobile && isFolder(folder)) {
+      const view = await this.graphView();
+      if (view) view.graph.focusFolder(path, true);
+      await this.openOver(folder, view && view.leaf);
+      this.showProperties(path);
+      return;
+    }
     const visible = this.visibleGraphViews();
     if (visible.length > 0) {
       for (const view of visible) view.graph.focusFolder(path, true);
       return;
     }
     const leaf = await this.activateView();
-    const isMobile = obsidian.Platform && obsidian.Platform.isMobile;
     if (isMobile && this.app.workspace.leftSplit && this.app.workspace.leftSplit.collapse) this.app.workspace.leftSplit.collapse();
     // Onglet tout juste créé : on laisse au graphe le temps de se construire.
     for (let tries = 0; tries < 20; tries++) {
@@ -333,14 +645,30 @@ class GrapheCoffrePlugin extends obsidian.Plugin {
     }
   }
 
-  // Échap : ferme les réglages s'ils sont ouverts, sinon remet la vue par défaut. Pris en compte
-  // quand le clavier est dans le graphe, dans l'explorateur de fichiers (après un clic sur un
-  // dossier) ou nulle part en particulier ; jamais dans une note, un champ ou une fenêtre modale.
+  // Échap ramène au graphe, en vue globale et sans sélection : depuis la page qui le recouvre, même
+  // pendant qu'on y écrit, et depuis le panneau d'à côté, qui se ferme. Dans le graphe, les réglages ouverts
+  // se ferment d'abord. Une fenêtre, un menu, une liste de suggestions ou un champ gardent leur Échap.
   onKeyDown(ev) {
     if (!ev || ev.key !== "Escape" || ev.defaultPrevented || ev.isComposing) return;
     const doc = typeof document !== "undefined" ? document : null;
     if (doc && doc.querySelector && doc.querySelector(".modal-container, .suggestion-container, .menu")) return;
     const target = ev.target;
+    const inside = (leaf) => !!(target && leaf && leaf.containerEl && leaf.containerEl.contains && leaf.containerEl.contains(target));
+    const page = this.pageOverGraph();
+    const side = !page && this.isAlive(this.sideLeaf) && inside(this.sideLeaf) ? this.sideLeaf : null;
+    if (page || side) {
+      const field = target && target.closest && target.closest("input, textarea, select, .inline-title, .view-header-title, .is-being-renamed");
+      if (field) {
+        // Premier Échap : le champ (recherche dans la page, propriété, titre) ; le suivant ramène au graphe.
+        if (inside(page || side) && field.blur) window.setTimeout(() => field.blur(), 0);
+        return;
+      }
+      if (this.app.vault.getConfig && this.app.vault.getConfig("vimMode") && target && target.closest && target.closest(".cm-editor")) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      this.returnToGraph();
+      return;
+    }
     const views = this.visibleGraphViews();
     if (!views.length) return;
     const inGraph = (v) => !!(target && v.containerEl && v.containerEl.contains && v.containerEl.contains(target));
@@ -350,9 +678,11 @@ class GrapheCoffrePlugin extends obsidian.Plugin {
     for (const view of views) {
       if (!(inGraph(view) || inExplorer || isBody)) continue;
       const g = view.graph;
-      const busy = (g.isSettingsOpen && g.isSettingsOpen()) || (g.hasFocus && g.hasFocus()) || inGraph(view);
+      const busy = (g.isSettingsOpen && g.isSettingsOpen()) || (g.hasFocus && g.hasFocus()) || inGraph(view) || this.isAlive(this.sideLeaf);
       if (!busy) continue;
+      const settings = g.isSettingsOpen && g.isSettingsOpen();
       view.onEscape();
+      if (!settings) this.closeSide();
       handled = true;
     }
     if (handled) {
@@ -431,7 +761,7 @@ class GrapheCoffrePlugin extends obsidian.Plugin {
     if (this.saveTimer !== null) {
       window.clearTimeout(this.saveTimer);
       this.saveTimer = null;
-      this.saveData({ settings: this.settings });
+      this.saveData({ settings: this.settings, whiteLinks: true });
     }
   }
 
@@ -442,7 +772,7 @@ class GrapheCoffrePlugin extends obsidian.Plugin {
     if (this.saveTimer !== null) window.clearTimeout(this.saveTimer);
     this.saveTimer = window.setTimeout(() => {
       this.saveTimer = null;
-      this.saveData({ settings: this.settings });
+      this.saveData({ settings: this.settings, whiteLinks: true });
     }, 600);
   }
 
@@ -479,15 +809,8 @@ class GrapheCoffrePlugin extends obsidian.Plugin {
     this.app.workspace.revealLeaf(leaf);
     return leaf;
   }
-
-  // Ouvre une note ou un fichier dans un nouvel onglet (un fichier Google s'ouvre alors dans Google).
-  async openPath(path) {
-    const file = this.app.vault.getAbstractFileByPath(path);
-    if (!(file instanceof obsidian.TFile)) return;
-    await this.app.workspace.getLeaf(true).openFile(file);
-  }
 }
 
 module.exports = GrapheCoffrePlugin;
 module.exports.default = GrapheCoffrePlugin;
-module.exports.__internals = { VIEW_TYPE, collectVaultFiles, signature, GraphView, NeuronGraph };
+module.exports.__internals = { VIEW_TYPE, PAGE_TYPE, collectVaultFiles, signature, googleUrlFromStub, GraphView, PageView, NeuronGraph };

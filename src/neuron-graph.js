@@ -92,16 +92,20 @@
     darken: 0,
     curvature: 0.15,
     wave: 0.15,
-    linkOpacity: 0.1,
-    // Liaisons entre pages et fichiers (propriétés, liens, PDF et images) : visibles dans la vue
-    // d'ensemble, plus claires que les liens d'arborescence (11 décembre 2026).
-    pageLinks: 0.8,
+    // Liaisons blanches (24 décembre 2026) : arborescence discrète, liaisons entre pages et fichiers
+    // (propriétés, liens, PDF et images) plus présentes.
+    linkOpacity: 0.3,
+    pageLinks: 0.4,
+    // Petites lumières blanches qui vont d'une page à celle qu'elle cite (celle qui a le rétrolien).
+    lights: 0.8,
     nodeSize: 0.4,
     spacing: 0.9,
     // Répulsion hiérarchique (0 à 1, 0 = forme compacte) : écarte chaque élément de son dossier
     // parent (sous-dossiers 3 fois plus loin à 100 %, fichiers 2 fois).
     hierarchy: 0.3,
     rotation: 0.1,
+    // Léger halo rouge et orange autour du graphe.
+    halo: 0.5,
     dust: 1,
     sphere: true,
     sphereGap: 0.6,
@@ -126,7 +130,8 @@
         { key: "curvature", label: "Courbure", type: "slider", min: 0, max: 1, step: 0.05 },
         { key: "wave", label: "Ondulation", type: "slider", min: 0, max: 1, step: 0.05 },
         { key: "linkOpacity", label: "Opacité", type: "slider", min: 0.1, max: 1, step: 0.05 },
-        { key: "pageLinks", label: "Liaisons entre pages", type: "slider", min: 0, max: 1, step: 0.05 }
+        { key: "pageLinks", label: "Liaisons entre pages", type: "slider", min: 0, max: 1, step: 0.05 },
+        { key: "lights", label: "Lumières", type: "slider", min: 0, max: 1, step: 0.05 }
       ]
     },
     {
@@ -148,6 +153,7 @@
     {
       section: "Univers",
       items: [
+        { key: "halo", label: "Halo rouge et orange", type: "slider", min: 0, max: 1, step: 0.05 },
         { key: "dust", label: "Poussière", type: "slider", min: 0, max: 1, step: 0.05 },
         { key: "sphere", label: "Sphère de poussière", type: "toggle" },
         { key: "sphereGap", label: "Distance de la sphère", type: "slider", min: 0.02, max: 1.5, step: 0.02 },
@@ -189,6 +195,8 @@
   const NUM_MAX_PX = 48;
   const NUM_MIN_PX = 9;
   const NUM_BASE_PX = 32;
+  // Distance de caméra d'un graphe compact (rayon 1). Un graphe plus étendu recule d'autant sa vue de
+  // départ, pour y tenir en entier : voir computeHome.
   const NUM_REF_DEPTH = 2.35;
   // Zoom le plus proche permis (distance de caméra) : ×7,8 par rapport à la vue de départ, pour
   // atteindre le haut du graphique d'apparition des noms (×8).
@@ -340,25 +348,16 @@
         nodes[b].degree++;
       }
     }
-    // Groupe = dossier de premier niveau.
+    // Groupe = dossier de premier niveau. Un fichier posé à la racine du coffre n'a pas de groupe
+    // (point neutre) : la racine n'est ni un point du graphe, ni une ligne de la légende.
     const topFolders = nodes.filter((n) => n.kind === "folder" && n.parent === rootIndex).map((n) => n.path);
     topFolders.sort();
     const groupIndex = new Map(topFolders.map((p, i) => [p, i]));
-    const looseGroup = topFolders.length;
-    let hasLoose = false;
     for (const n of nodes) {
-      if (n.kind === "root") continue;
-      const top = n.path.split("/")[0];
-      if (n.kind !== "folder" && !n.path.includes("/")) {
-        n.group = looseGroup;
-        hasLoose = true;
-      } else {
-        n.group = groupIndex.has(top) ? groupIndex.get(top) : looseGroup;
-      }
+      const top = groupIndex.get(n.path.split("/")[0]);
+      if (n.kind === "folder" || n.path.includes("/")) n.group = top === undefined ? -1 : top;
     }
-    const groups = topFolders.map((p) => ({ name: p }));
-    if (hasLoose) groups.push({ name: "Racine" });
-    return { nodes, edges, groups };
+    return { nodes, edges, groups: topFolders.map((p) => ({ name: p })) };
   }
 
   // ---------------------------------------------------------------------------
@@ -629,6 +628,7 @@ uniform float uMotion;
 uniform float uWave;
 uniform float uFlat;
 uniform float uDim;
+uniform float uBoost;
 uniform float uFadeNear;
 uniform float uFadeFar;
 varying vec4 vColor;
@@ -640,7 +640,7 @@ void main() {
   vec4 vp = uView * vec4(p, 1.0);
   gl_Position = uProj * vp;
   float fade = clamp((-vp.z - uFadeNear) / (uFadeFar - uFadeNear), 0.0, 1.0);
-  float a = aColor.a * mix(1.0, 0.28, fade) * mix(uDim, 1.0, aHi);
+  float a = min(0.9, aColor.a * mix(1.0, 0.28, fade) * mix(uDim, uBoost, aHi));
   vColor = vec4(aColor.rgb * a, a);
 }`;
   const LINE_FS = `
@@ -698,6 +698,110 @@ void main() {
   float a = (1.0 - smoothstep(0.55, 1.0, r2)) * vColor.a;
   gl_FragColor = vec4(vColor.rgb * a, a);
 }`;
+  // Points du graphe : disque à bord net, à la couleur exacte de la légende.
+  const NODE_FS = `
+precision mediump float;
+varying vec4 vColor;
+void main() {
+  vec2 d = gl_PointCoord - vec2(0.5);
+  float r2 = dot(d, d) * 4.0;
+  if (r2 > 1.0) discard;
+  float a = (1.0 - smoothstep(0.8, 1.0, r2)) * vColor.a;
+  gl_FragColor = vec4(vColor.rgb * a, a);
+}`;
+  // Lueur autour des points, sur fond sombre.
+  const HALO_FS = `
+precision mediump float;
+varying vec4 vColor;
+void main() {
+  vec2 d = gl_PointCoord - vec2(0.5);
+  float r2 = dot(d, d) * 4.0;
+  if (r2 > 1.0) discard;
+  float a = pow(1.0 - r2, 3.0) * vColor.a * 0.3;
+  gl_FragColor = vec4(vColor.rgb * a, a);
+}`;
+
+  // Halo rouge et orange : une couronne douce autour du graphe, plus faible en son centre pour que les
+  // points restent lisibles. Un grain très fin évite les bandes de couleur sur fond noir.
+  const CORONA_VS = `
+attribute vec2 aXY;
+void main() { gl_Position = vec4(aXY, 0.0, 1.0); }`;
+  const CORONA_FS = `
+precision highp float;
+uniform vec2 uCenter;
+uniform float uRadius;
+uniform float uAmp;
+uniform float uTurn;
+void main() {
+  vec2 p = (gl_FragCoord.xy - uCenter) / uRadius;
+  float d = length(p);
+  float side = 0.5 + 0.5 * sin(atan(p.y, p.x) + uTurn);
+  float ring = exp(-pow((d - 0.92) / 0.42, 2.0)) * (0.55 + 0.45 * sin(atan(p.y, p.x) * 2.0 - uTurn * 0.6));
+  float core = exp(-d * d * 1.5);
+  vec3 tint = mix(vec3(0.843, 0.216, 0.059), vec3(1.0, 0.45, 0.07), side);
+  float grain = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5;
+  float a = max(0.0, (0.62 * ring + 0.38 * core) * uAmp + grain * 0.008 * step(0.004, uAmp));
+  gl_FragColor = vec4(tint * a, a);
+}`;
+
+  // Lumières des rétroliens : chaque point suit la courbe de sa liaison, avec la même ondulation.
+  // aRun = [départ dans le cycle, vitesse, retard sur la tête, rang dans la traînée (1 = tête, 0 = fin)].
+  const LIGHT_VS = `
+attribute vec3 aP0;
+attribute vec3 aC1;
+attribute vec3 aC2;
+attribute vec3 aP1;
+attribute vec3 aW1;
+attribute vec4 aW2;
+attribute vec4 aRun;
+attribute float aHi;
+uniform mat4 uProj;
+uniform mat4 uView;
+uniform float uTime;
+uniform float uClock;
+uniform float uMotion;
+uniform float uWave;
+uniform float uFlat;
+uniform float uDim;
+uniform float uPx;
+uniform float uAmp;
+uniform float uDuty;
+uniform float uTrail;
+uniform float uFadeNear;
+uniform float uFadeFar;
+varying float vA;
+void main() {
+  // La lumière parcourt sa liaison pendant une part du cycle (uDuty), puis attend.
+  float t = fract(aRun.x + uClock * aRun.y) / uDuty - aRun.z * uTrail;
+  float on = step(0.0, t) * step(t, 1.0);
+  t = clamp(t, 0.0, 1.0);
+  float m = 1.0 - t;
+  vec3 p = m * m * m * aP0 + 3.0 * m * m * t * aC1 + 3.0 * m * t * t * aC2 + t * t * t * aP1;
+  vec3 wave = aW1 * sin(uTime * 1.7 + t * 7.0 + aW2.w) + aW2.xyz * cos(uTime * 1.2 + t * 5.0 + aW2.w * 1.7);
+  p += wave * sin(3.14159 * t) * uMotion * uWave;
+  p.z *= (1.0 - uFlat);
+  vec4 vp = uView * vec4(p, 1.0);
+  gl_Position = uProj * vp;
+  float tail = aRun.w;
+  gl_PointSize = clamp(uPx * mix(0.4, 1.0, tail) / max(0.2, -vp.z), 2.0, 64.0);
+  float fade = clamp((-vp.z - uFadeNear) / (uFadeFar - uFadeNear), 0.0, 1.0);
+  float ends = smoothstep(0.0, 0.06, t) * (1.0 - smoothstep(0.94, 1.0, t));
+  vA = on * ends * uAmp * tail * tail * mix(1.0, 0.35, fade) * mix(uDim * uDim, 1.0, aHi);
+}`;
+  const LIGHT_FS = `
+precision mediump float;
+uniform vec3 uTint;
+varying float vA;
+void main() {
+  if (vA < 0.004) discard;
+  vec2 d = gl_PointCoord - vec2(0.5);
+  float r2 = dot(d, d) * 4.0;
+  if (r2 > 1.0) discard;
+  float a = (0.8 * (1.0 - smoothstep(0.05, 0.22, r2)) + 0.45 * pow(1.0 - r2, 3.0)) * vA;
+  gl_FragColor = vec4(uTint * a, a);
+}`;
+  const LIGHT_TRAIL = 12;
+  const LIGHT_TRAIL_LENGTH = 0.09;
 
   function compile(gl, type, src) {
     const s = gl.createShader(type);
@@ -738,6 +842,8 @@ void main() {
     return { fields: out, stride: offset };
   }
   const LINE_LAYOUT = makeLayout([["aPos", 3], ["aW1", 3], ["aW2", 3], ["aS", 1], ["aPhase", 1], ["aTail", 1], ["aColor", 4]]);
+  const LIGHT_LAYOUT = makeLayout([["aP0", 3], ["aC1", 3], ["aC2", 3], ["aP1", 3], ["aW1", 3], ["aW2", 4], ["aRun", 4]]);
+  const CORONA_LAYOUT = makeLayout([["aXY", 2]]);
   const POINT_LAYOUT = makeLayout([["aPos", 3], ["aColor", 4], ["aSize", 1], ["aPhase", 1]]);
 
   // ---------------------------------------------------------------------------
@@ -778,6 +884,8 @@ void main() {
     const w2 = [v[0] * amp * 0.7, v[1] * amp * 0.7, v[2] * amp * 0.7];
     const phase = rnd() * Math.PI * 2;
     const seg = opt.segments;
+    // Un long filament s'estompe en son milieu : il part nettement de ses deux points sans voiler le centre.
+    const mid = 1 - 0.75 * Math.min(1, Math.max(0, (len - 0.35) / 1.6));
     let prev = null;
     for (let i = 0; i <= seg; i++) {
       const t = i / seg;
@@ -785,7 +893,7 @@ void main() {
       const ca = opt.colorA;
       const cb = opt.colorB;
       const col = [ca[0] + (cb[0] - ca[0]) * t, ca[1] + (cb[1] - ca[1]) * t, ca[2] + (cb[2] - ca[2]) * t];
-      const alpha = opt.alpha * (opt.tail ? Math.pow(1 - t, 1.4) : 1);
+      const alpha = opt.alpha * (opt.tail ? Math.pow(1 - t, 1.4) : mid + (1 - mid) * Math.pow(Math.abs(2 * t - 1), 1.5));
       const vert = [p[0], p[1], p[2], w1[0], w1[1], w1[2], w2[0], w2[1], w2[2], t, phase, opt.tail ? 1 : 0, col[0], col[1], col[2], alpha];
       if (prev) {
         out.push(...prev, ...vert);
@@ -793,6 +901,7 @@ void main() {
       }
       prev = vert;
     }
+    return { c1, c2, w1, w2, phase, len };
   }
 
   // ---------------------------------------------------------------------------
@@ -822,6 +931,15 @@ void main() {
     }
     const lineProg = program(gl, LINE_VS, LINE_FS);
     const pointProg = program(gl, POINT_VS, POINT_FS);
+    const nodeProg = program(gl, POINT_VS, NODE_FS);
+    const haloProg = program(gl, POINT_VS, HALO_FS);
+    const lightProg = program(gl, LIGHT_VS, LIGHT_FS);
+    const coronaProg = program(gl, CORONA_VS, CORONA_FS);
+    const lightBuf = gl.createBuffer();
+    const lightHiBuf = gl.createBuffer();
+    const coronaBuf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, coronaBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
     const lineBuf = gl.createBuffer();
     const lineHiBuf = gl.createBuffer();
     const nodeBuf = gl.createBuffer();
@@ -839,6 +957,10 @@ void main() {
       layout: null,
       lineCount: 0,
       lineHiKeys: null,
+      lightCount: 0,
+      lightHiKeys: null,
+      // Horloge des lumières : elle s'arrête avec « Figer ».
+      clock: 0,
       nodeCount: 0,
       starCount: 0,
       neighbors: null,
@@ -851,11 +973,14 @@ void main() {
       titleKey: null,
       distanceGoal: null,
       distanceBeforeFocus: null,
+      distanceBeforeSelect: null,
       hover: -1,
       yaw: 0.6,
       pitch: 0.32,
       pitchGoal: null,
-      distance: 2.35,
+      distance: NUM_REF_DEPTH,
+      home: NUM_REF_DEPTH,
+      unit: 1,
       target: [0, 0, 0],
       targetGoal: [0, 0, 0],
       flat: 0,
@@ -864,6 +989,8 @@ void main() {
       motionGoal: 1,
       dim: 1,
       dimGoal: 1,
+      boost: 1,
+      boostGoal: 1,
       autoRotate: true,
       lastInteraction: 0,
       time: 0,
@@ -882,11 +1009,13 @@ void main() {
       const N = nextGraph.nodes.length;
       state.neighbors = Array.from({ length: N }, () => new Set());
       for (const e of nextGraph.edges) {
+        if (nextGraph.nodes[e.source].kind === "root") continue;
         state.neighbors[e.source].add(e.target);
         state.neighbors[e.target].add(e.source);
       }
       state.layout = layoutGraph(nextGraph, opts.seed, state.settings.spacing, state.settings.hierarchy);
       computeAnchors();
+      computeHome();
       state.selected = -1;
       state.focusGroup = -1;
       state.focusSet = null;
@@ -895,9 +1024,31 @@ void main() {
       state.focusShow = null;
       state.distanceGoal = null;
       state.distanceBeforeFocus = null;
+      state.distanceBeforeSelect = null;
       buildGeometry();
       buildLabels();
       renderHud();
+    }
+
+    // Vue de départ : la distance où tous les points tiennent dans la vue (un point très isolé, à lui
+    // seul, n'éloigne pas la caméra de plus de 20 %). « unit » vaut 1 pour un graphe
+    // compact et grandit avec lui : noms, points et profondeur gardent leur aspect à la vue de départ.
+    function computeHome() {
+      const P = state.layout.positions;
+      const radii = [];
+      for (let i = 1; i < P.length / 3; i++) radii.push(Math.hypot(P[i * 3], P[i * 3 + 1], P[i * 3 + 2]));
+      radii.sort((a, b) => a - b);
+      const last = radii.length - 1;
+      const reach = last < 0 ? 1 : Math.min(radii[last], 1.2 * radii[Math.floor(last * 0.97)]);
+      const before = state.home;
+      state.home = NUM_REF_DEPTH * Math.min(6, Math.max(1, reach));
+      state.unit = state.home / NUM_REF_DEPTH;
+      // Déjà en vue d'ensemble (ou premier affichage) : la caméra suit la nouvelle étendue.
+      const goal = state.distanceGoal != null ? state.distanceGoal : state.distance;
+      if (Math.abs(goal - before) < 0.01) {
+        if (state.time) state.distanceGoal = state.home;
+        else state.distance = state.home;
+      }
     }
 
     function resolveTheme() {
@@ -932,28 +1083,50 @@ void main() {
 
       const lines = [];
       const hiKeys = [];
+      const lights = [];
+      const lightKeys = [];
+      const lightRnd = mulberry32(((opts.seed || 1) ^ 0x51f15eed) >>> 0);
       const opacity = S.linkOpacity / 0.6;
-      // Liaisons entre pages et fichiers : couleur éclaircie vers celle du texte, opacité propre
-      // (réglage « Liaisons entre pages »), pour ressortir parmi les liens d'arborescence dans la
-      // vue d'ensemble, sans devoir cliquer sur un fichier.
-      const lighten = (c) => c.map((x, j) => x + (state.theme.text[j] - x) * 0.45);
+      // Toutes les liaisons sont blanches (couleur du texte sur un fond clair), la couleur est réservée
+      // aux points. Les liaisons entre pages et fichiers ont leur propre opacité (« Liaisons entre pages »).
+      const white = state.theme.light ? state.theme.text : [1, 1, 1];
       g.edges.forEach((e, k) => {
         const isLink = e.kind === "link";
         const target = g.nodes[e.target];
         if (isLink && S.pageLinks <= 0) return;
-        pushCurve(lines, hiKeys, posOf(e.source), posOf(e.target), {
+        // La racine n'est pas dessinée, ses liaisons vers les dossiers de premier niveau non plus.
+        if (g.nodes[e.source].kind === "root") return;
+        // Une page très reliée (« Article »…) ne devient pas une tache blanche : plus elle a de
+        // liaisons, plus chacune est fine. Sélectionnée, elles ressortent toutes (uBoost).
+        const hub = isLink ? Math.max(g.nodes[e.source].degree, g.nodes[e.target].degree) : 0;
+        const calm = hub > 10 ? Math.sqrt(10 / hub) : 1;
+        const p0 = posOf(e.source);
+        const p1 = posOf(e.target);
+        const curve = pushCurve(lines, hiKeys, p0, p1, {
           rnd,
           bend: (isLink ? 0.28 : 0.18) * S.curvature * 1.2,
           sCurve: isLink ? 1.0 : 0.6,
           wiggle: isLink ? 0.035 : 0.045,
           segments: isLink ? 28 : 18,
-          colorA: isLink ? lighten(colors[e.source]) : colors[e.source],
-          colorB: isLink ? lighten(colors[e.target]) : colors[e.target],
-          alpha: isLink ? S.pageLinks : Math.min(1, (target.kind === "folder" ? 0.5 : 0.34) * opacity),
+          colorA: white,
+          colorB: white,
+          alpha: isLink ? S.pageLinks * calm : Math.min(1, (target.kind === "folder" ? 0.5 : 0.34) * opacity),
           tail: false,
           hiKey: k
         });
+        if (!isLink) return;
+        // De la page qui cite vers la page citée : une lumière et sa courte traînée.
+        const start = lightRnd();
+        const speed = (0.03 + lightRnd() * 0.02) / Math.max(0.7, Math.sqrt(curve.len));
+        for (let j = LIGHT_TRAIL - 1; j >= 0; j--) {
+          lights.push(...p0, ...curve.c1, ...curve.c2, ...p1, ...curve.w1, ...curve.w2, curve.phase, start, speed, (j / LIGHT_TRAIL) * (LIGHT_TRAIL_LENGTH / Math.max(0.3, curve.len)), 1 - j / LIGHT_TRAIL);
+          lightKeys.push(k);
+        }
       });
+      state.lightCount = lightKeys.length;
+      state.lightHiKeys = Int32Array.from(lightKeys);
+      gl.bindBuffer(gl.ARRAY_BUFFER, lightBuf);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(lights), gl.STATIC_DRAW);
       state.lineCount = lines.length / LINE_LAYOUT.stride;
       state.lineHiKeys = Int32Array.from(hiKeys);
       gl.bindBuffer(gl.ARRAY_BUFFER, lineBuf);
@@ -1047,23 +1220,18 @@ void main() {
       }
       gl.bindBuffer(gl.ARRAY_BUFFER, nodeHiBuf);
       gl.bufferData(gl.ARRAY_BUFFER, nodeHi, gl.DYNAMIC_DRAW);
-      const keys = state.lineHiKeys;
-      const lineHi = new Float32Array(keys.length);
-      const E = state.graph.edges.length;
-      for (let i = 0; i < keys.length; i++) {
-        const k = keys[i];
-        if (focus) {
-          const e = k < E ? state.graph.edges[k] : null;
-          lineHi[i] = e && keep.has(e.source) && keep.has(e.target) ? 1 : 0;
-        } else if (sel < 0) lineHi[i] = 1;
-        else if (k < E) {
-          const e = state.graph.edges[k];
-          lineHi[i] = e.source === sel || e.target === sel ? 1 : 0;
-        } else lineHi[i] = keep.has(k - E) ? 1 : 0;
+      // Liaisons (et leurs lumières) en avant : dans un dossier ouvert, entre deux points en clair ;
+      // autour d'une sélection, celles qui la touchent.
+      const edgeHi = state.graph.edges.map((e) => {
+        if (focus) return keep.has(e.source) && keep.has(e.target) ? 1 : 0;
+        return sel < 0 || e.source === sel || e.target === sel ? 1 : 0;
+      });
+      for (const [buf, keys] of [[lineHiBuf, state.lineHiKeys], [lightHiBuf, state.lightHiKeys]]) {
+        gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+        gl.bufferData(gl.ARRAY_BUFFER, Float32Array.from(keys, (k) => edgeHi[k]), gl.DYNAMIC_DRAW);
       }
-      gl.bindBuffer(gl.ARRAY_BUFFER, lineHiBuf);
-      gl.bufferData(gl.ARRAY_BUFFER, lineHi, gl.DYNAMIC_DRAW);
       state.dimGoal = focus ? 0.12 : sel < 0 ? 1 : 0.1;
+      state.boostGoal = focus ? 2.5 : sel < 0 ? 1 : 5;
       syncLegendFocus();
       syncFolderTitle();
     }
@@ -1075,7 +1243,7 @@ void main() {
       const box = state.folderTitleEl;
       if (!box) return;
       const fi = state.focusSet ? state.focusAnchor : -1;
-      const label = fi >= 0 ? state.graph.nodes[fi].label : state.focusSet ? "Racine" : "";
+      const label = fi >= 0 ? state.graph.nodes[fi].label : "";
       const key = state.focusSet ? state.focusKey : null;
       if (key === state.titleKey) return;
       state.titleKey = key;
@@ -1167,8 +1335,16 @@ void main() {
       labelWidthEm[i] = w;
       return w;
     }
+    // Nom repoussé loin de son point : un trait fin les relie.
+    let leaders = null;
     function buildLabels() {
       labelsLayer.textContent = "";
+      const svg = doc.createElementNS("http://www.w3.org/2000/svg", "svg");
+      svg.setAttribute("class", "ng-leaders");
+      svg.setAttribute("aria-hidden", "true");
+      leaders = doc.createElementNS("http://www.w3.org/2000/svg", "path");
+      svg.appendChild(leaders);
+      labelsLayer.appendChild(svg);
       labelWidthEm = [];
       labelOff = [];
       labelEls = state.graph.nodes.map((n, i) => {
@@ -1232,13 +1408,13 @@ void main() {
     // - survol et sélection : toujours nommés.
     function labelVisible(i) {
       const n = state.graph.nodes[i];
+      if (n.kind === "root") return false;
       if (state.selected >= 0) return i === state.selected || state.neighbors[state.selected].has(i);
       if (i === state.hover) return true;
       if (state.settings.labels === "aucune") return false;
       if (state.focusSet) {
         if (state.focusShow) return i !== state.focusAnchor && state.focusShow.has(i);
-        // « Racine » de la légende : notes posées à la racine, nommées si elles sont peu nombreuses.
-        return inFocus(i) && (state.focusCount || 0) <= 12;
+        return false;
       }
       return n.kind === "folder" && n.parent === 0;
     }
@@ -1291,11 +1467,14 @@ void main() {
         row.className = "ng-legend-row";
         row.setAttribute("role", "button");
         row.setAttribute("tabindex", "0");
-        row.title = grp.name === "Racine" ? "Notes et fichiers à la racine du coffre" : `Dossier « ${grp.name} »`;
+        row.title = `Dossier « ${grp.name} »`;
         const dot = doc.createElement("i");
         const name = doc.createElement("span");
         name.textContent = grp.name;
-        row.append(dot, name);
+        const count = doc.createElement("span");
+        count.className = "ng-legend-count";
+        count.textContent = String(counts[gi]);
+        row.append(dot, name, count);
         // Clic ou toucher : focus sur le dossier ; second clic : retour à la vue d'ensemble.
         row.addEventListener("click", (ev) => {
           ev.stopPropagation();
@@ -1416,9 +1595,10 @@ void main() {
     // Focus : caméra centrée et rapprochée sur un ensemble de nœuds, le reste atténué. null annule.
     // show : nœuds laissés en clair (première couche du dossier) ; sinon tout l'ensemble.
     function setFocus(key, set, group, anchor, show) {
-      const b = set && set.size ? boundsOf(set) : null;
+      const b = set && set.size ? boundsOf(show && show.size > 1 ? show : set) : null;
       if (key && !b) return false;
-      if (b && !state.focusSet) state.distanceBeforeFocus = state.distanceGoal != null ? state.distanceGoal : state.distance;
+      if (b && !state.focusSet) state.distanceBeforeFocus = state.distanceBeforeSelect || (state.distanceGoal != null ? state.distanceGoal : state.distance);
+      state.distanceBeforeSelect = null;
       state.focusKey = b ? key : null;
       state.focusSet = b ? set : null;
       state.focusGroup = b ? group : -1;
@@ -1426,12 +1606,11 @@ void main() {
       state.focusShow = b && show ? show : null;
       state.selected = -1;
       if (b) {
-        state.focusCount = b.count;
         state.targetGoal = b.center.slice();
-        state.distanceGoal = Math.min(4, Math.max(0.9, b.radius * 2.6 + 0.35));
+        state.distanceGoal = Math.min(4 * state.unit, Math.max(0.9, b.radius * 2.6 + 0.35));
       } else {
         state.targetGoal = [0, 0, 0];
-        state.distanceGoal = state.distanceBeforeFocus || 2.35;
+        state.distanceGoal = state.distanceBeforeFocus || state.home;
         state.distanceBeforeFocus = null;
       }
       updateHighlight();
@@ -1439,16 +1618,12 @@ void main() {
       poke();
       return true;
     }
-    // Focus sur un groupe de la légende (dossier de premier niveau ou « Racine »). -1 annule.
+    // Focus sur un groupe de la légende (dossier de premier niveau). -1 annule.
     function focusGroup(gi) {
       const nodes = state.graph.nodes;
       if (!(gi >= 0 && gi < state.graph.groups.length)) return setFocus(null);
-      // Groupe d'un dossier de premier niveau : même ouverture qu'un clic sur ce dossier.
-      const top = nodes.findIndex((n) => n.kind === "folder" && n.parent === 0 && n.group === gi);
-      if (top >= 0) return openFolder(top);
-      const set = new Set();
-      for (let i = 0; i < nodes.length; i++) if (nodes[i].group === gi) set.add(i);
-      return setFocus(`group:${gi}`, set, gi, -1);
+      // Même ouverture qu'un clic sur ce dossier de premier niveau.
+      return openFolder(nodes.findIndex((n) => n.kind === "folder" && n.parent === 0 && n.group === gi));
     }
     // Ouvre un dossier : la caméra cadre tout son contenu (comme avant), mais seule sa première
     // couche reste en clair et nommée : lui-même et tout son contenu direct (dossiers et
@@ -1532,7 +1707,10 @@ void main() {
     function paintLegend() {
       const sw = state.legendSwatches || [];
       const G = state.graph.groups.length;
-      for (let k = 0; k < sw.length; k++) sw[k].style.background = cssRgb(groupColor(k % G, G));
+      for (let k = 0; k < sw.length; k++) {
+        sw[k].style.background = cssRgb(groupColor(k % G, G));
+        sw[k].style.color = cssRgb(groupColor(k % G, G));
+      }
       if (state.legendEl) state.legendEl.style.display = state.settings.legend ? "" : "none";
     }
 
@@ -1819,7 +1997,7 @@ void main() {
       const meta = doc.createElement("div");
       meta.className = "ng-card-path";
       const linkCount = state.graph.edges.filter((e) => e.kind === "link" && (e.source === i || e.target === i)).length;
-      meta.textContent = n.kind === "folder" || n.kind === "root" ? `${n.children} éléments` : `${linkCount} liens`;
+      meta.textContent = n.kind === "folder" || n.kind === "root" ? `${n.children} élément${n.children > 1 ? "s" : ""}` : `${linkCount} lien${linkCount > 1 ? "s" : ""}`;
       card.append(name, path, meta);
       if (opts.onOpen && n.kind !== "folder" && n.kind !== "root") {
         const open = doc.createElement("button");
@@ -1857,12 +2035,20 @@ void main() {
       state.focusShow = null;
       state.selected = -1;
       state.distanceBeforeFocus = null;
+      state.distanceBeforeSelect = null;
       state.targetGoal = [0, 0, 0];
-      state.distanceGoal = 2.35;
+      state.distanceGoal = state.home;
       state.pitchGoal = 0.32;
       updateHighlight();
       renderCard();
       poke();
+    }
+    // Distance où la page et la plupart de ses voisins remplissent la vue, pour lire leurs noms.
+    function pageDistance(i) {
+      const P = state.layout.positions;
+      const far = Array.from(state.neighbors[i], (j) => Math.hypot(P[j * 3] - P[i * 3], P[j * 3 + 1] - P[i * 3 + 1], P[j * 3 + 2] - P[i * 3 + 2])).sort((a, b) => a - b);
+      const reach = far.length ? far[Math.floor((far.length - 1) * 0.7)] : 0;
+      return Math.min(4 * state.unit, Math.max(1.2, reach * 2.6 + 0.35));
     }
     function select(i) {
       // Toucher le vide, ou un nœud hors du dossier mis en avant : le focus est levé.
@@ -1877,11 +2063,17 @@ void main() {
         state.distanceBeforeFocus = null;
       }
       state.selected = i;
+      // La caméra s'approche de la page choisie, jamais l'inverse, et reprend sa distance ensuite.
+      if (!state.focusSet) {
+        const before = state.distanceBeforeSelect || (state.distanceGoal != null ? state.distanceGoal : state.distance);
+        state.distanceGoal = i >= 0 ? Math.min(before, pageDistance(i)) : before;
+        state.distanceBeforeSelect = i >= 0 ? before : null;
+      }
       if (i >= 0) {
         const P = state.layout.positions;
         state.targetGoal = [P[i * 3], P[i * 3 + 1], P[i * 3 + 2]];
       } else if (state.focusSet) {
-        const b = boundsOf(state.focusSet);
+        const b = boundsOf(state.focusShow && state.focusShow.size > 1 ? state.focusShow : state.focusSet);
         state.targetGoal = b ? b.center.slice() : [0, 0, 0];
       } else state.targetGoal = [0, 0, 0];
       updateHighlight();
@@ -1902,7 +2094,7 @@ void main() {
       const P = state.layout.positions;
       let best = -1;
       let bestD = 22 * state.dpr;
-      for (let i = 0; i < state.nodeCount; i++) {
+      for (let i = 1; i < state.nodeCount; i++) {
         const c = transform(m, P[i * 3], P[i * 3 + 1], P[i * 3 + 2] * (1 - state.flat));
         if (c[3] <= 0) continue;
         const sx = ((c[0] / c[3]) * 0.5 + 0.5) * state.width;
@@ -1914,6 +2106,10 @@ void main() {
         }
       }
       return best;
+    }
+    // Zoom le plus éloigné permis.
+    function maxDistance() {
+      return 3.8 * state.home;
     }
     function localXY(ev) {
       const r = canvas.getBoundingClientRect();
@@ -1939,7 +2135,7 @@ void main() {
       if (pinch && pointers.size === 2) {
         const [a, b] = [...pointers.values()];
         const d = Math.hypot(a[0] - b[0], a[1] - b[1]);
-        state.distance = Math.min(9, Math.max(MIN_DISTANCE, pinch.distance * (pinch.d / Math.max(1, d))));
+        state.distance = Math.min(maxDistance(), Math.max(MIN_DISTANCE, pinch.distance * (pinch.d / Math.max(1, d))));
         state.distanceGoal = null;
         poke();
         return;
@@ -1984,7 +2180,7 @@ void main() {
     function onWheel(ev) {
       ev.preventDefault();
       state.distanceGoal = null;
-      state.distance = Math.min(9, Math.max(MIN_DISTANCE, state.distance * Math.exp(ev.deltaY * 0.0012)));
+      state.distance = Math.min(maxDistance(), Math.max(MIN_DISTANCE, state.distance * Math.exp(ev.deltaY * 0.0012)));
       poke();
     }
     canvas.addEventListener("pointerdown", onDown);
@@ -2034,8 +2230,54 @@ void main() {
       if (u.uTime) gl.uniform1f(u.uTime, state.time);
       if (u.uMotion) gl.uniform1f(u.uMotion, state.motion);
       if (u.uFlat) gl.uniform1f(u.uFlat, state.flat);
-      if (u.uFadeNear) gl.uniform1f(u.uFadeNear, (state.camDist || state.distance) - 1.2);
-      if (u.uFadeFar) gl.uniform1f(u.uFadeFar, (state.camDist || state.distance) + 1.6);
+      if (u.uFadeNear) gl.uniform1f(u.uFadeNear, (state.camDist || state.distance) - 1.2 * state.unit);
+      if (u.uFadeFar) gl.uniform1f(u.uFadeFar, (state.camDist || state.distance) + 1.6 * state.unit);
+    }
+
+    function drawCorona() {
+      gl.useProgram(coronaProg.p);
+      const u = coronaProg.uniforms;
+      const c = transform(mat4Multiply(state.proj, state.view), 0, 0, 0);
+      const depth = Math.max(0.2, c[3]);
+      gl.uniform2f(u.uCenter, ((c[0] / depth) * 0.5 + 0.5) * state.width, ((c[1] / depth) * 0.5 + 0.5) * state.height);
+      gl.uniform1f(u.uRadius, (state.unit * 1.05 * state.proj[5] * state.height * 0.5) / depth);
+      gl.uniform1f(u.uAmp, state.settings.halo * 0.42 * (state.theme.light ? 1.4 : 1) * (0.92 + 0.08 * Math.sin(state.clock * 0.35)));
+      gl.uniform1f(u.uTurn, state.clock * 0.06);
+      bindAttribs(coronaProg, CORONA_LAYOUT, coronaBuf, null);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      disableAll(coronaProg);
+    }
+    function drawLights() {
+      gl.useProgram(lightProg.p);
+      setCommon(lightProg);
+      const u = lightProg.uniforms;
+      const tint = state.theme.light ? state.theme.text : [1, 1, 1];
+      gl.uniform1f(u.uClock, state.clock);
+      gl.uniform1f(u.uWave, state.settings.wave * 2);
+      gl.uniform1f(u.uDim, state.dim);
+      gl.uniform1f(u.uPx, state.height * 0.027 * Math.sqrt(state.unit));
+      gl.uniform1f(u.uAmp, state.settings.lights);
+      // Vue de près : traînée plus courte, pour rester un trait continu et non une suite de points.
+      gl.uniform1f(u.uTrail, Math.min(1, Math.max(0.4, (state.camDist || state.distance) / state.home)));
+      gl.uniform1f(u.uDuty, 0.16);
+      gl.uniform3f(u.uTint, tint[0], tint[1], tint[2]);
+      bindAttribs(lightProg, LIGHT_LAYOUT, lightBuf, lightHiBuf);
+      gl.drawArrays(gl.POINTS, 0, state.lightCount);
+      disableAll(lightProg);
+    }
+    function drawNodes(prog, scale) {
+      gl.useProgram(prog.p);
+      setCommon(prog);
+      gl.uniform1f(prog.uniforms.uPx, state.height * 0.0012 * scale * Math.sqrt(state.unit));
+      gl.uniform1f(prog.uniforms.uDim, state.dim);
+      gl.uniform1f(prog.uniforms.uTwinkle, 0);
+      gl.uniform1f(prog.uniforms.uDrift, 0);
+      gl.uniform1f(prog.uniforms.uShellR, 0);
+      gl.uniform1f(prog.uniforms.uPulse, 0.04);
+      bindAttribs(prog, POINT_LAYOUT, nodeBuf, nodeHiBuf);
+      // Le premier point est la racine : jamais dessinée.
+      gl.drawArrays(gl.POINTS, 1, Math.max(0, state.nodeCount - 1));
+      disableAll(prog);
     }
 
     // Sur mobile : zone libre entre l'en-tête et la légende, pour y centrer et y faire tenir le graphe.
@@ -2067,18 +2309,20 @@ void main() {
       // Vue cachée (autre onglet, panneau fermé) : rien à dessiner, la batterie est épargnée.
       if (!container.isConnected || container.clientWidth === 0 || container.clientHeight === 0) return;
       state.time += dt;
+      state.clock += dt * state.motion;
       resize();
       if (state.needsLayout) {
         state.needsLayout = false;
         state.layout = layoutGraph(state.graph, opts.seed, state.settings.spacing, state.settings.hierarchy);
         computeAnchors();
+        computeHome();
         state.needsGeometry = true;
         if (state.selected >= 0) {
           const P = state.layout.positions;
           const i = state.selected;
           state.targetGoal = [P[i * 3], P[i * 3 + 1], P[i * 3 + 2]];
         } else if (state.focusSet) {
-          const b = boundsOf(state.focusSet);
+          const b = boundsOf(state.focusShow && state.focusShow.size > 1 ? state.focusShow : state.focusSet);
           if (b) state.targetGoal = b.center.slice();
         }
       }
@@ -2090,6 +2334,7 @@ void main() {
       state.flat += (state.flatGoal - state.flat) * ease * 0.6;
       state.motion += (state.motionGoal - state.motion) * ease * 0.5;
       state.dim += (state.dimGoal - state.dim) * ease * 0.7;
+      state.boost += (state.boostGoal - state.boost) * ease * 0.7;
       for (let k = 0; k < 3; k++) state.target[k] += (state.targetGoal[k] - state.target[k]) * ease * 0.5;
       if (state.distanceGoal != null) {
         state.distance += (state.distanceGoal - state.distance) * ease * 0.5;
@@ -2135,6 +2380,8 @@ void main() {
       gl.enable(gl.BLEND);
       gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
 
+      if (state.settings.halo > 0) drawCorona();
+
       // Étoiles.
       gl.useProgram(pointProg.p);
       setCommon(pointProg);
@@ -2153,23 +2400,21 @@ void main() {
       gl.useProgram(lineProg.p);
       setCommon(lineProg);
       gl.uniform1f(lineProg.uniforms.uDim, state.dim);
+      gl.uniform1f(lineProg.uniforms.uBoost, state.boost);
       gl.uniform1f(lineProg.uniforms.uWave, state.settings.wave * 2);
       bindAttribs(lineProg, LINE_LAYOUT, lineBuf, lineHiBuf);
       gl.drawArrays(gl.LINES, 0, state.lineCount);
       disableAll(lineProg);
 
-      // Nœuds.
-      gl.useProgram(pointProg.p);
-      setCommon(pointProg);
-      gl.uniform1f(pointProg.uniforms.uPx, state.height * 0.0012);
-      gl.uniform1f(pointProg.uniforms.uDim, state.dim);
-      gl.uniform1f(pointProg.uniforms.uTwinkle, 0);
-      gl.uniform1f(pointProg.uniforms.uDrift, 0);
-      gl.uniform1f(pointProg.uniforms.uShellR, 0);
-      gl.uniform1f(pointProg.uniforms.uPulse, 0.04);
-      bindAttribs(pointProg, POINT_LAYOUT, nodeBuf, nodeHiBuf);
-      gl.drawArrays(gl.POINTS, 0, state.nodeCount);
-      disableAll(pointProg);
+      if (state.settings.lights > 0 && state.lightCount) drawLights();
+
+      // Nœuds : une lueur, puis le point.
+      if (!state.theme.light) {
+        gl.blendFunc(gl.ONE, gl.ONE);
+        drawNodes(haloProg, 3.4);
+        gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      }
+      drawNodes(nodeProg, 1);
 
       placeLabels();
     }
@@ -2213,12 +2458,12 @@ void main() {
         const isNum = el.classList.contains("ng-num");
         if (isNum) {
           // Environ 32 px à la vue de départ, 48 px au maximum ; le titre et l'espace en sont des proportions fixes.
-          px = Math.min(NUM_MAX_PX, Math.max(NUM_MIN_PX, (NUM_BASE_PX * NUM_REF_DEPTH) / c[3]));
+          px = Math.min(NUM_MAX_PX, Math.max(NUM_MIN_PX, (NUM_BASE_PX * state.home) / c[3]));
         } else {
           const n = state.graph.nodes[i];
           const base = labelBasePx(labelLevel(n), n.kind === "folder") * LABEL_SIZE_RATIO;
           const depth = groupDepth.get(n.group) || c[3];
-          px = Math.max(LABEL_MIN_PX, Math.min(base * (NUM_MAX_PX / NUM_BASE_PX), (base * NUM_REF_DEPTH) / depth));
+          px = Math.max(LABEL_MIN_PX, Math.min(base * (NUM_MAX_PX / NUM_BASE_PX), (base * state.home) / depth));
         }
         const size = `${px.toFixed(1)}px`;
         if (el.style.fontSize !== size) el.style.fontSize = size;
@@ -2317,6 +2562,7 @@ void main() {
         }
         if (!moved) break;
       }
+      let traits = "";
       for (const b of boxes) {
         if (b.num) continue;
         const it = b.it;
@@ -2347,7 +2593,12 @@ void main() {
         }
         labelOff[it.i] = [nx / it.px, ny / it.px];
         labelEls[it.i].style.transform = `translate(${(b.rx + nx).toFixed(1)}px, ${(b.ry + ny).toFixed(1)}px)`;
+        // Du point au bord le plus proche du nom.
+        const ex = Math.min(b.rx + nx + b.w, Math.max(b.rx + nx - 3, it.x));
+        const ey = Math.min(b.ry + ny + b.h, Math.max(b.ry + ny, it.y));
+        if (Math.hypot(ex - it.x, ey - it.y) > 1.4 * b.h) traits += `M${it.x.toFixed(1)} ${it.y.toFixed(1)}L${ex.toFixed(1)} ${ey.toFixed(1)}`;
       }
+      leaders.setAttribute("d", traits);
     }
 
     setGraph(graph);
@@ -2362,6 +2613,11 @@ void main() {
       resetView,
       // Vrai si la vue s'écarte de la vue par défaut (focus dossier ou sélection en cours).
       hasFocus: () => !!state.focusSet || state.selected >= 0,
+      // Note ou fichier sélectionné, ou null.
+      getSelected: () => {
+        const n = state.selected >= 0 ? state.graph.nodes[state.selected] : null;
+        return n ? { kind: n.kind, path: n.path } : null;
+      },
       getFocusGroup: () => state.focusGroup,
       getFocusKey: () => state.focusKey,
       toggleFlat,
@@ -2399,10 +2655,13 @@ void main() {
   }
 
   const CSS = `
-.ng-root { position: relative; overflow: hidden; background: var(--background-primary, #1e1e1e); color: var(--text-normal, #dadada); font-family: var(--font-interface, -apple-system, "Inter", system-ui, sans-serif); }
-.ng-root.ng-dark { --text-normal: #dadada; --text-muted: #a3a3a3; --text-faint: #6f6f6f; --background-secondary: #242424; --background-modifier-border: #363636; --background-modifier-form-field: #2a2a2a; --interactive-normal: #363636; --interactive-hover: #3f3f3f; --background-primary: var(--ng-bg, #1e1e1e); color: #dadada; }
+.ng-root { --ng-surface: var(--background-secondary, #f4f4f5); --ng-line: var(--background-modifier-border, #ddd); --ng-hover: var(--background-modifier-hover, rgba(0, 0, 0, 0.06)); position: relative; overflow: hidden; background: var(--background-primary, #1e1e1e); color: var(--text-normal, #dadada); font-family: var(--font-interface, -apple-system, "Inter", system-ui, sans-serif); }
+.ng-root.ng-dark { --text-normal: #dadada; --text-muted: #a3a3a3; --text-faint: #6f6f6f; --background-secondary: #242424; --background-modifier-border: #363636; --background-modifier-form-field: #2a2a2a; --interactive-normal: #363636; --interactive-hover: #3f3f3f; --background-primary: var(--ng-bg, #1e1e1e); --ng-surface: rgba(24, 24, 26, 0.72); --ng-line: rgba(255, 255, 255, 0.1); --ng-hover: rgba(255, 255, 255, 0.09); color: #dadada; }
 .ng-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: grab; }
 .ng-labels { position: absolute; inset: 0; pointer-events: none; }
+/* Bords assombris : la légende et les boutons se lisent sans être gênés par les points. */
+.ng-labels::before { content: ""; position: absolute; inset: 0; background: radial-gradient(ellipse 72% 78% at 50% 50%, transparent 62%, var(--ng-bg, transparent) 128%); }
+.ng-leaders { position: absolute; inset: 0; width: 100%; height: 100%; fill: none; stroke: var(--text-muted, #a3a3a3); stroke-width: 0.75; opacity: 0.45; }
 .ng-label { position: absolute; left: 0; top: 0; pointer-events: auto; cursor: pointer; white-space: nowrap; font-size: 11px; line-height: 1.2; color: var(--text-muted, #a3a3a3); margin: 0.8em 0 0 0.8em; text-shadow: 0 0 4px var(--background-primary, #1e1e1e), 0 0 2px var(--background-primary, #1e1e1e); }
 .ng-label.ng-k-root, .ng-label.ng-k-folder { font-weight: 400; color: var(--text-muted, #a3a3a3); }
 .ng-label.ng-num { display: flex; flex-direction: column; align-items: flex-start; gap: 0.2em; font-size: 32px; margin: 0; translate: -50% -50%; line-height: 1; text-shadow: 0 0 14px rgba(0, 0, 0, 0.55); }
@@ -2418,20 +2677,29 @@ void main() {
 .ng-hud > * { pointer-events: auto; }
 .ng-head { position: absolute; left: 20px; top: 16px; }
 .ng-title { font-weight: 600; font-size: 18px; color: var(--text-normal, #dadada); }
-.ng-sub { font-size: 12px; color: var(--text-faint, #666); margin-top: 3px; }
+.ng-title { letter-spacing: -0.01em; }
+.ng-sub { font-size: 12px; color: var(--text-muted, #a3a3a3); margin-top: 4px; font-variant-numeric: tabular-nums; }
 .ng-legend { position: absolute; left: 20px; bottom: 18px; font-size: 12px; color: var(--text-muted, #a3a3a3); }
-.ng-bar { display: flex; width: 180px; height: 8px; margin-bottom: 9px; }
-.ng-bar span { flex: 1; min-width: 0; }
+.ng-legend { width: 200px; }
+.ng-bar { display: flex; gap: 2px; width: 100%; height: 4px; margin-bottom: 14px; }
+.ng-bar span { flex: 1; min-width: 2px; border-radius: 2px; }
 .ng-legend-title { font-size: 26px; font-weight: 700; letter-spacing: -0.01em; color: var(--text-normal, #f2f2f2); margin: 0 0 6px; }
 .ng-legend-dot { font-weight: 800; }
 .ng-legend-row { display: flex; align-items: center; gap: 8px; margin: 0 -6px; padding: 4px 6px; border-radius: 6px; cursor: pointer; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; touch-action: manipulation; transition: opacity .2s, color .2s, background .2s; }
 .ng-legend-row:hover { color: var(--text-normal, #dadada); }
 .ng-legend.ng-focusing .ng-legend-row { opacity: 0.45; }
 .ng-legend.ng-focusing .ng-legend-row.ng-on { opacity: 1; color: var(--text-normal, #dadada); font-weight: 600; background: var(--background-modifier-hover, rgba(255,255,255,0.07)); }
-.ng-legend-row i { width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
-.ng-controls { position: absolute; right: 16px; top: 14px; display: flex; gap: 6px; }
-.ng-controls button, .ng-card button { font: inherit; font-size: 12px; color: var(--text-normal, #dadada); background: var(--interactive-normal, #363636); border: 1px solid var(--background-modifier-border, #363636); border-radius: var(--button-radius, 6px); padding: 5px 11px; cursor: pointer; box-shadow: none; }
-.ng-controls button:hover, .ng-card button:hover { background: var(--interactive-hover, #3f3f3f); }
+.ng-legend-row i { flex: none; width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
+.ng-dark .ng-legend-row i { box-shadow: 0 0 8px currentColor; }
+.ng-legend-row span:not(.ng-legend-count) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ng-legend-count { color: var(--text-muted, #a3a3a3); opacity: 0.75; font-variant-numeric: tabular-nums; }
+.ng-controls, .ng-card, .ng-panel { background: var(--ng-surface); border: 1px solid var(--ng-line); -webkit-backdrop-filter: blur(18px) saturate(1.2); backdrop-filter: blur(18px) saturate(1.2); }
+/* Une seule barre pour les actions de la vue. */
+.ng-controls { position: absolute; right: 16px; top: 14px; display: flex; gap: 2px; padding: 3px; border-radius: 11px; }
+.ng-root .ng-controls button { height: 28px; font: inherit; font-size: 12px; line-height: 1; color: var(--text-muted, #a3a3a3); background: none; border: 0; border-radius: 8px; padding: 0 11px; cursor: pointer; box-shadow: none; transition: color .15s, background .15s; }
+.ng-root .ng-controls button:hover, .ng-root .ng-controls button[aria-expanded="true"] { color: var(--text-normal, #dadada); background: var(--ng-hover); }
+.ng-root .ng-card button { height: 30px; font: inherit; font-size: 12px; line-height: 1; color: var(--text-normal, #dadada); background: var(--ng-hover); border: 0; border-radius: 8px; padding: 0 12px; cursor: pointer; box-shadow: none; }
+.ng-root .ng-card button:hover { background: var(--interactive-hover, #3f3f3f); }
 .is-mobile .ng-root .ng-controls, .ng-root.ng-mobile .ng-controls { display: none; }
 .is-mobile .ng-root .ng-legend, .ng-root.ng-mobile .ng-legend { bottom: 96px; }
 /* Mobile : légende resserrée (jauge, titre et lignes plus serrés) pour libérer de la place au graphe. */
@@ -2444,15 +2712,15 @@ void main() {
 .ng-dimswitch button.ng-on { color: var(--text-normal, #dadada); background: var(--interactive-normal, #363636); }
 .is-mobile .ng-root .ng-dimswitch, .ng-root.ng-mobile .ng-dimswitch { display: flex; }
 .is-mobile .ng-root .ng-head, .ng-root.ng-mobile .ng-head { right: 120px; }
-.ng-narrow .ng-controls { top: 66px; left: 20px; right: 12px; flex-wrap: wrap; }
+.ng-narrow .ng-controls { top: 66px; left: 17px; right: auto; max-width: calc(100% - 29px); flex-wrap: wrap; }
 .ng-archives span { white-space: pre; }
 .ng-narrow .ng-archives .ng-archives-verb { display: none; }
 .ng-narrow .ng-archives span:last-child { display: inline-block; }
 .ng-narrow .ng-archives span:last-child::first-letter { text-transform: uppercase; }
-.ng-controls button.ng-archives.ng-on { border-color: var(--text-muted, #a3a3a3); }
+.ng-root .ng-controls button.ng-archives.ng-on { color: var(--text-normal, #dadada); background: var(--ng-hover); }
 .ng-narrow .ng-card { left: 16px; right: 16px; max-width: none; }
-.ng-folder-title { position: absolute; right: 20px; top: 54px; max-width: 45%; display: flex; justify-content: flex-end; }
-.ng-narrow .ng-folder-title { top: 104px; }
+.ng-folder-title { position: absolute; right: 20px; top: 64px; max-width: 45%; display: flex; justify-content: flex-end; }
+.ng-narrow .ng-folder-title { top: 114px; }
 .is-mobile .ng-root .ng-folder-title, .ng-root.ng-mobile .ng-folder-title { top: 62px; }
 .ng-root .ng-folder-title .ng-folder-title-text { display: flex; flex-direction: column; align-items: flex-end; max-width: 100%; height: auto; margin: 0; padding: 2px 0; font: inherit; font-size: 26px; font-weight: 700; letter-spacing: -0.01em; line-height: 1.15; color: var(--text-normal, #f2f2f2); background: none; border: 0; box-shadow: none; cursor: pointer; text-align: right; text-shadow: 0 0 8px var(--background-primary, #1e1e1e); transform-origin: top left; transition: transform .45s cubic-bezier(.2,.8,.2,1), opacity .45s ease; }
 .ng-root .ng-folder-title .ng-folder-title-name { display: block; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -2464,14 +2732,14 @@ void main() {
 .ng-root .ng-folder-title .ng-folder-title-text.ng-enter { animation: ng-title-in .35s ease-out; }
 @keyframes ng-title-in { from { opacity: 0; transform: translateX(12px); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { .ng-root .ng-folder-title .ng-folder-title-text { transition: none; animation: none; } }
-.ng-card { position: absolute; right: 16px; bottom: 16px; max-width: 260px; padding: 12px 14px; border-radius: 10px; background: var(--background-secondary, #262626); border: 1px solid var(--background-modifier-border, #363636); opacity: 0; transform: translateY(6px); transition: opacity .2s, transform .2s; pointer-events: none; }
+.ng-card { position: absolute; right: 16px; bottom: 16px; max-width: 260px; padding: 14px 16px; border-radius: 12px; opacity: 0; transform: translateY(6px); transition: opacity .2s, transform .2s; pointer-events: none; }
 .ng-card.ng-show { opacity: 1; transform: none; pointer-events: auto; }
 .ng-card-title { font-size: 14px; font-weight: 600; margin-bottom: 4px; color: var(--text-normal, #dadada); }
 .ng-card-path { font-size: 11px; color: var(--text-muted, #a3a3a3); margin-bottom: 2px; word-break: break-all; }
 .ng-card button { margin-top: 10px; }
-.ng-panel { position: absolute; right: 16px; top: 54px; width: 340px; max-height: calc(100% - 66px); display: flex; flex-direction: column; border-radius: 10px; background: var(--background-secondary, #242424); border: 1px solid var(--background-modifier-border, #363636); box-shadow: 0 8px 30px rgba(0,0,0,0.35); opacity: 0; visibility: hidden; transform: translateY(-6px); transition: opacity .18s, transform .18s, visibility 0s linear .18s; pointer-events: none; z-index: 5; }
+.ng-panel { position: absolute; right: 16px; top: 60px; width: 340px; max-height: calc(100% - 72px); display: flex; flex-direction: column; border-radius: 12px; box-shadow: 0 12px 40px rgba(0,0,0,0.4); opacity: 0; visibility: hidden; transform: translateY(-6px); transition: opacity .18s, transform .18s, visibility 0s linear .18s; pointer-events: none; z-index: 5; }
 .ng-panel.ng-show { opacity: 1; visibility: visible; transform: none; pointer-events: auto; transition: opacity .18s, transform .18s, visibility 0s; }
-.ng-panel-head { flex: none; display: flex; align-items: center; justify-content: space-between; min-height: 40px; padding: 0 4px 0 14px; border-bottom: 1px solid var(--background-modifier-border, #363636); }
+.ng-panel-head { flex: none; display: flex; align-items: center; justify-content: space-between; min-height: 40px; padding: 0 4px 0 14px; border-bottom: 1px solid var(--ng-line); }
 .ng-root .ng-panel-title { margin: 0; font-size: 14px; font-weight: 600; line-height: 1; color: var(--text-normal, #dadada); }
 .ng-root .ng-panel-close { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; padding: 0; font: inherit; font-size: 20px; line-height: 1; color: var(--text-normal, #dadada); background: none; border: 0; border-radius: 6px; cursor: pointer; box-shadow: none; }
 .ng-root .ng-panel-close span { display: block; line-height: 1; transform: translateY(-1px); }

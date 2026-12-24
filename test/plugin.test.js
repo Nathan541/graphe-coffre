@@ -64,7 +64,9 @@ class ItemView extends Component {
     this.app = leaf.app;
   }
 }
-const obsidian = { Plugin, ItemView, TFile };
+class FileView extends ItemView {}
+class Notice {}
+const obsidian = { Plugin, ItemView, FileView, TFile, Notice };
 const originalLoad = Module._load;
 Module._load = function (request, parent, isMain) {
   if (request === "obsidian") return obsidian;
@@ -121,6 +123,7 @@ test("collectVaultFiles : liens résolus, index exclu, ordre stable", () => {
     "b.md": { "P/x.md": 2 },
     "Index du coffre.md": { "a.md": 1 }
   });
+  app.vault.getFiles().push(new TFile("Index du coffre.json"));
   const files = I.collectVaultFiles(app);
   assert.deepEqual(files.map((f) => f.path), ["P/x.md", "a.md", "b.md", "img.png"]);
   assert.deepEqual(files.find((f) => f.path === "a.md").links, ["b.md"]);
@@ -165,12 +168,48 @@ test("chargement : vue, commande, bouton, écoute des changements", async () => 
   plugin.onunload();
 });
 
-test("ouverture d'un fichier depuis le graphe", async () => {
-  const app = fakeApp(["P/x.md", "doc.gdoc"], {});
+// Onglet factice : note ouverte directement, ou page du module (setViewState).
+function fakeLeaf(extra) {
+  const leaf = {
+    shown: [],
+    containerEl: { clientWidth: 300, clientHeight: 300, contains: () => false },
+    openFile: async (f) => leaf.shown.push(f.path),
+    setViewState: async (v) => leaf.shown.push(`${v.type}:${v.state.file || v.state.folder}`),
+    ...extra
+  };
+  return leaf;
+}
+
+test("page d'un élément : note telle quelle, autre fichier et dossier sans note par leur page", async () => {
+  const app = fakeApp(["P/P.md", "P/doc.gsheet", "P/img.png"], {});
   const plugin = new Plugin_(app);
-  await plugin.openPath("doc.gdoc");
-  await plugin.openPath("absent.md");
-  assert.deepEqual(app.opened, ["doc.gdoc"]);
+  const leaf = fakeLeaf();
+  const get = app.vault.getAbstractFileByPath;
+  await plugin.openPage(leaf, get("P/P.md"));
+  await plugin.openPage(leaf, get("P/doc.gsheet"));
+  await plugin.openPage(leaf, { path: "P", name: "P", children: [] });
+  await plugin.openPage(leaf, { path: "Q", name: "Q", children: [] });
+  assert.deepEqual(leaf.shown, ["P/P.md", `${I.PAGE_TYPE}:P/doc.gsheet`, "P/P.md", `${I.PAGE_TYPE}:Q`]);
+});
+
+test("bouton de la page d'un fichier : Google dans le navigateur, sinon Obsidian, sinon l'application du Mac", async () => {
+  const app = fakeApp(["b.gsheet", "c.pdf", "d.fig"], {});
+  app.vault.read = async () => JSON.stringify({ doc_id: "abc-12_Z" });
+  app.viewRegistry = { getTypeByExtension: (e) => (e === "pdf" ? "pdf" : undefined) };
+  const outside = [];
+  app.openWithDefaultApp = (p) => outside.push(p);
+  const plugin = new Plugin_(app);
+  const leaf = fakeLeaf();
+  const before = globalThis.open;
+  globalThis.open = (url) => outside.push(url);
+  try {
+    for (const p of ["b.gsheet", "c.pdf", "d.fig"]) await plugin.openFileItself(app.vault.getAbstractFileByPath(p), leaf);
+  } finally {
+    globalThis.open = before;
+  }
+  assert.deepEqual(outside, ["https://docs.google.com/spreadsheets/d/abc-12_Z/edit", "d.fig"]);
+  assert.deepEqual(leaf.shown, ["c.pdf"]);
+  assert.equal(I.googleUrlFromStub('{"url":"https://exemple.com/x"}', { base: "" }), null, "adresse hors de Google refusée");
 });
 
 test("moteur : graphe construit à partir des fichiers", () => {
@@ -185,7 +224,8 @@ test("moteur : graphe construit à partir des fichiers", () => {
     { rootLabel: "Coffre" }
   );
   assert.equal(g.nodes[0].kind, "root");
-  assert.deepEqual(g.groups.map((x) => x.name), ["1 Projets", "2 Domaines", "Racine"]);
+  assert.deepEqual(g.groups.map((x) => x.name), ["1 Projets", "2 Domaines"], "la racine n'est pas un groupe");
+  assert.equal(g.nodes.find((n) => n.path === "racine.md").group, -1);
   assert.equal(g.edges.filter((e) => e.kind === "link").length, 1, "lien aller-retour compté une fois");
   const folders = g.nodes.filter((n) => n.kind === "folder").map((n) => n.path);
   assert.deepEqual(folders.sort(), ["1 Projets", "1 Projets/A", "2 Domaines"]);
@@ -219,8 +259,15 @@ test("réglages : valeurs par défaut, lecture et enregistrement groupé", async
   assert.equal(app.__data.settings.curvature, 0.4);
   assert.equal(app.__data.settings.inconnu, undefined);
   const again = new Plugin_(app);
+  app.__data.settings.pageLinks = 0.05;
   await again.onload();
   assert.equal(again.settings.curvature, 0.4, "réglage relu au chargement");
+  assert.equal(again.settings.pageLinks, 0.05);
+  const old = new Plugin_(Object.assign(fakeApp([], {}), { __data: { settings: { curvature: 0.2, pageLinks: 0.05, linkOpacity: 0.1 } } }));
+  await old.onload();
+  assert.equal(old.settings.curvature, 0.2);
+  assert.equal(old.settings.pageLinks, NG.DEFAULT_SETTINGS.pageLinks, "opacités d'avant les liaisons blanches oubliées");
+  assert.equal(old.settings.linkOpacity, NG.DEFAULT_SETTINGS.linkOpacity);
   again.saveSettings({ ...again.settings, dust: 0.2 });
   again.onunload();
   assert.equal(app.__data.settings.dust, 0.2, "écrit aussi à la désactivation");
@@ -261,11 +308,18 @@ test("menu de l'onglet : actions du graphe", () => {
   assert.deepEqual(again, ["Passer en 3D", "Animer", "Réglages du graphe"]);
 });
 
-test("explorateur : dossier → focus, vide → vue d'ensemble, graphe ramené si caché", async () => {
+test("explorateur : dossier → focus et page par-dessus, vide → vue d'ensemble, graphe ramené si caché", async () => {
   globalThis.document = globalThis.document || {};
   const app = fakeApp(["P/A/x.md"], {});
+  const folder = { path: "P/A", name: "A", children: [] };
+  const get = app.vault.getAbstractFileByPath;
+  app.vault.getAbstractFileByPath = (p) => (p === "P/A" ? folder : get(p));
+  const shownProps = [];
+  app.plugins = { plugins: { "index-coffre": { api: { montrer: (p) => shownProps.push(p) } } } };
   const plugin = new Plugin_(app);
   await plugin.onload();
+  const over = [];
+  plugin.openOver = async (target) => over.push(target.path);
   const view = new I.GraphView({ app }, plugin);
   const calls = [];
   view.graph = { focusFolder: (p, force) => calls.push([p, !!force]) };
@@ -288,39 +342,49 @@ test("explorateur : dossier → focus, vide → vue d'ensemble, graphe ramené s
     }
   });
   const inExplorer = ".nav-files-container";
-  await plugin.onExplorerClick(click([inExplorer, ".tree-item-self"], "P/A"));
+  await plugin.onExplorerClick(click([inExplorer]));
   assert.equal(revealed, 1, "graphe caché : ramené au premier plan");
   view.contentEl = { clientWidth: 300, clientHeight: 300 };
   await plugin.onExplorerClick(click([inExplorer, ".tree-item-self"], "P/A"));
   await plugin.onExplorerClick(click([inExplorer]));
   await plugin.onExplorerClick(click([inExplorer, ".tree-item-self", ".nav-file-title"]));
   await plugin.onExplorerClick(click([inExplorer, ".collapse-icon"], "P/A"));
+  await plugin.onExplorerClick(click([inExplorer, ".ms-mode"], "P/A"));
+  await plugin.onExplorerClick({ ...click([inExplorer], "P/A"), metaKey: true });
   await plugin.onExplorerClick(click([], "P/A"));
   assert.equal(revealed, 1);
-  assert.deepEqual(calls, [["P/A", true], ["P/A", true], ["", true]]);
+  assert.deepEqual(calls, [["", true], ["P/A", true], ["", true]]);
+  assert.deepEqual(over, ["P/A"], "page du dossier ouverte une fois");
+  assert.deepEqual(shownProps, ["P/A"], "propriétés du dossier dans le panneau de droite");
   assert.equal(plugin._dom[0].type, "click");
   plugin.onunload();
 });
 
-test("explorateur : clic sur un fichier → graphe centré dessus, page ouverte à côté", async () => {
+test("explorateur : clic sur un fichier → graphe centré dessus, page en plein écran par-dessus", async () => {
   globalThis.document = globalThis.document || {};
-  const app = fakeApp(["P/A/x.md", "P/y.md"], {});
+  const app = fakeApp(["P/A/x.md", "P/y.gsheet"], {});
   const plugin = new Plugin_(app);
   await plugin.onload();
-  const view = new I.GraphView({ app }, plugin);
+  const group = {};
+  const graphLeaf = fakeLeaf({ app, parent: group });
+  const view = new I.GraphView(graphLeaf, plugin);
+  graphLeaf.view = view;
   const selected = [];
   view.graph = { focusFolder: () => {}, selectPath: (p) => selected.push(p) };
   view.contentEl = { clientWidth: 300, clientHeight: 300 };
-  app.workspace.getLeavesOfType = () => [{ view }];
-  const leaves = [view.leaf];
-  const sideOpened = [];
-  let splits = 0;
-  app.workspace.iterateAllLeaves = (cb) => leaves.forEach(cb);
-  app.workspace.createLeafBySplit = (from, dir) => {
-    splits++;
-    assert.equal(from, view.leaf);
-    assert.equal(dir, "vertical");
-    const leaf = { openFile: async (f) => sideOpened.push(f.path) };
+  app.workspace.getLeavesOfType = () => [graphLeaf];
+  const side = fakeLeaf({ parent: {}, detach: () => leaves.splice(leaves.indexOf(side), 1) });
+  plugin.sideLeaf = side;
+  const leaves = [graphLeaf, side];
+  const active = [];
+  let tabs = 0;
+  app.workspace.iterateAllLeaves = (cb) => leaves.slice().forEach(cb);
+  app.workspace.setActiveLeaf = (l) => active.push(l);
+  app.workspace.getLeaf = (kind) => {
+    tabs++;
+    assert.equal(kind, "tab");
+    assert.equal(active[active.length - 1], graphLeaf, "onglet créé dans le groupe du graphe");
+    const leaf = fakeLeaf({ parent: group });
     leaves.push(leaf);
     return leaf;
   };
@@ -339,15 +403,50 @@ test("explorateur : clic sur un fichier → graphe centré dessus, page ouverte 
     }
   });
   await plugin.onExplorerClick(fileClick("P/A/x.md"));
-  await plugin.onExplorerClick(fileClick("P/y.md"));
-  assert.deepEqual(selected, ["P/A/x.md", "P/y.md"], "graphe centré sur le fichier");
-  assert.deepEqual(sideOpened, ["P/A/x.md", "P/y.md"], "page ouverte dans le panneau d'à côté");
-  assert.equal(splits, 1, "panneau créé une fois puis réutilisé");
+  await plugin.onExplorerClick(fileClick("P/y.gsheet"));
+  assert.deepEqual(selected, ["P/A/x.md", "P/y.gsheet"], "graphe centré sur le fichier");
+  const page = plugin.pageLeaf;
+  assert.deepEqual(page.shown, ["P/A/x.md", `${I.PAGE_TYPE}:P/y.gsheet`]);
+  assert.equal(active[active.length - 1], page, "page au premier plan");
+  assert.equal(tabs, 1, "onglet créé une fois puis réutilisé");
+  assert.ok(!leaves.includes(side), "panneau de côté fermé : la page prend toute la place");
   assert.equal(stopped, 2);
-  await plugin.onExplorerClick(fileClick("P/y.md", { metaKey: true }));
-  await plugin.onExplorerClick(fileClick("P/y.md", { button: 1 }));
+  await plugin.onExplorerClick(fileClick("P/y.gsheet", { metaKey: true }));
+  await plugin.onExplorerClick(fileClick("P/y.gsheet", { button: 1 }));
   assert.equal(selected.length, 2, "Cmd ou autre bouton : comportement d'Obsidian");
+  // « Liens fichiers Google » ouvrirait le navigateur au même clic : celui-ci est marqué avant lui.
+  const early = plugin._dom.find((d) => d.el === globalThis && d.type === "click");
+  const marked = [];
+  early.cb(fileClick("P/y.gsheet", { preventDefault: () => marked.push("gsheet") }));
+  early.cb(fileClick("P/A/x.md", { preventDefault: () => marked.push("md") }));
+  assert.deepEqual(marked, ["gsheet"]);
   plugin.onunload();
+});
+
+test("clic sur un point du graphe : page à côté, dans un panneau réutilisé, clavier hors de la note", async () => {
+  const app = fakeApp(["P/x.md", "P/doc.pdf"], {});
+  const plugin = new Plugin_(app);
+  const graphLeaf = fakeLeaf();
+  const leaves = [graphLeaf];
+  let splits = 0;
+  let blurred = 0;
+  app.workspace.iterateAllLeaves = (cb) => leaves.forEach(cb);
+  app.workspace.createLeafBySplit = (from, dir) => {
+    splits++;
+    assert.equal(from, graphLeaf);
+    assert.equal(dir, "vertical");
+    const leaf = fakeLeaf({ containerEl: { contains: () => true } });
+    leaves.push(leaf);
+    return leaf;
+  };
+  const doc = (globalThis.document = globalThis.document || {});
+  doc.activeElement = { blur: () => blurred++ };
+  await plugin.openBeside("P/x.md", graphLeaf);
+  await plugin.openBeside("P/doc.pdf", graphLeaf);
+  delete doc.activeElement;
+  assert.deepEqual(plugin.sideLeaf.shown, ["P/x.md", `${I.PAGE_TYPE}:P/doc.pdf`]);
+  assert.equal(splits, 1, "panneau créé une fois puis réutilisé");
+  assert.equal(blurred, 2);
 });
 
 test("dossiers vides : un point chacun, rattaché à son dossier parent", () => {
@@ -440,6 +539,7 @@ test("Échap depuis l'explorateur pendant un focus dossier : vue par défaut", a
   view.containerEl = { contains: () => false };
   view.graph = { focusFolder() {}, hasFocus: () => focused, isSettingsOpen: () => false, toggleSettings() {}, resetView: () => { calls.push("reset"); focused = false; } };
   app.workspace.getLeavesOfType = () => [{ view }];
+  app.workspace.iterateAllLeaves = () => {};
   let prevented = 0;
   const key = (inExplorer) => ({ key: "Escape", target: { closest: (sel) => (inExplorer && sel.includes("nav-files-container") ? {} : null) }, preventDefault: () => prevented++, stopPropagation() {} });
   plugin.onKeyDown(key(true));
@@ -450,6 +550,40 @@ test("Échap depuis l'explorateur pendant un focus dossier : vue par défaut", a
   focused = true;
   plugin.onKeyDown(key(false));
   assert.deepEqual(calls, ["reset"], "clavier dans une note : ignoré");
+});
+
+test("Échap depuis la page qui recouvre le graphe : retour en vue globale, champs et menus épargnés", async () => {
+  const doc = (globalThis.document = globalThis.document || {});
+  const app = fakeApp(["a.md"], {});
+  const plugin = new Plugin_(app);
+  const group = {};
+  const graphLeaf = fakeLeaf({ app, parent: group });
+  const view = new I.GraphView(graphLeaf, plugin);
+  graphLeaf.view = view;
+  view.contentEl = { clientWidth: 0, clientHeight: 0 };
+  graphLeaf.containerEl.clientWidth = 0;
+  const calls = [];
+  view.graph = { focusFolder() {}, isSettingsOpen: () => false, resetView: () => calls.push("vue globale") };
+  view.stage = { focus: () => calls.push("clavier") };
+  const page = fakeLeaf({ parent: group, containerEl: { clientWidth: 300, clientHeight: 300, contains: () => true } });
+  app.workspace.getLeavesOfType = () => [graphLeaf];
+  app.workspace.iterateAllLeaves = (cb) => [graphLeaf, page].forEach(cb);
+  app.workspace.revealLeaf = (l) => calls.push(l === graphLeaf ? "graphe devant" : "?");
+  app.workspace.setActiveLeaf = () => {};
+  let prevented = 0;
+  const key = (sel) => ({ key: "Escape", target: { closest: (s) => (sel && s.includes(sel) ? {} : null) }, preventDefault: () => prevented++, stopPropagation() {} });
+  assert.equal(plugin.pageOverGraph(), page);
+  plugin.onKeyDown(key("input"));
+  doc.querySelector = () => ({});
+  plugin.onKeyDown(key(null));
+  delete doc.querySelector;
+  assert.equal(prevented, 0, "champ de saisie, menu ou fenêtre : Échap garde son rôle");
+  plugin.onKeyDown(key(".cm-editor"));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(prevented, 1);
+  assert.deepEqual(calls, ["graphe devant", "vue globale", "clavier"]);
+  page.parent = {};
+  assert.equal(plugin.pageOverGraph(), null, "page d'un autre groupe : Échap laissé à Obsidian");
 });
 
 test("réglages : les noms ne dépendent plus du zoom, « Noms affichés » = Dossiers ou Aucun", () => {
@@ -502,6 +636,7 @@ test("mobile : la note ouverte depuis le graphe devient l'onglet actif", async (
   const plugin = new Plugin_(app);
   const calls = [];
   const leaf = { openFile: async (f, o) => calls.push(["open", f.path, !!(o && o.active)]) };
+  app.workspace.iterateAllLeaves = () => {};
   app.workspace.getLeaf = (split) => (calls.push(["leaf", split]), leaf);
   app.workspace.setActiveLeaf = (l, o) => calls.push(["active", l === leaf, !!(o && o.focus)]);
   let synced = 0;
@@ -517,7 +652,10 @@ test("menu ••• d'une page : « Ouvrir dans le graphe »", async () => {
   const plugin = new Plugin_(app);
   await plugin.onload();
   const shown = [];
-  plugin.showFile = async (p) => shown.push(p);
+  const target = new I.GraphView({ app }, plugin);
+  target.graph = { selectPath: (p) => shown.push(`centré ${p}`) };
+  plugin.activateView = async () => ({ view: target });
+  plugin.openBeside = async (p) => shown.push(`à côté ${p}`);
   const menuFor = (source) => {
     const items = [];
     const menu = { addItem(cb) { const it = { setTitle(t) { this.title = t; return this; }, setIcon(i) { this.icon = i; return this; }, onClick(f) { this.click = f; return this; } }; cb(it); items.push(it); return this; } };
@@ -528,7 +666,8 @@ test("menu ••• d'une page : « Ouvrir dans le graphe »", async () => {
   const items = menuFor("more-options");
   assert.deepEqual(items.map((i) => [i.title, i.icon]), [["Ouvrir dans le graphe", "orbit"]]);
   await items[0].click();
-  assert.deepEqual(shown, ["P/a.md"], "ordinateur : comme un clic dans l'explorateur");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.deepEqual(shown, ["centré P/a.md", "à côté P/a.md"], "ordinateur : graphe centré sur la page, page à côté");
   // Mobile : le graphe revient au premier plan, devient actif et se centre sur la page.
   obsidian.Platform = { isMobile: true };
   try {
@@ -546,7 +685,7 @@ test("menu ••• d'une page : « Ouvrir dans le graphe »", async () => {
     assert.deepEqual(calls, ["activate", ["active", true, true]]);
     assert.deepEqual(selected, ["P/a.md"]);
     assert.equal(synced, 1);
-    assert.equal(shown.length, 1);
+    assert.equal(shown.length, 2, "mobile : pas de page à côté");
   } finally {
     delete obsidian.Platform;
   }
