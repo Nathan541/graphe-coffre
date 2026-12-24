@@ -1005,6 +1005,7 @@ void main() {
 
     // --- Construction des tampons ---
     function setGraph(nextGraph) {
+      const before = state.layout ? cameraMemo() : null;
       state.graph = nextGraph;
       const N = nextGraph.nodes.length;
       state.neighbors = Array.from({ length: N }, () => new Set());
@@ -1028,6 +1029,38 @@ void main() {
       buildGeometry();
       buildLabels();
       renderHud();
+      if (before) restoreCamera(before);
+    }
+
+    // Une mise à jour du coffre redessine le graphe sans rien changer à ce que l'on regarde : le dossier ouvert
+    // et la page choisie le restent, et la caméra suit leur nouvelle place. Une page supprimée est désélectionnée.
+    function cameraMemo() {
+      const at = (i) => Array.from(state.layout.positions.slice(i * 3, i * 3 + 3));
+      const selected = state.selected >= 0 ? state.graph.nodes[state.selected] : null;
+      return {
+        folder: state.focusSet ? { path: state.graph.nodes[state.focusAnchor].path, at: at(state.focusAnchor) } : null,
+        page: selected ? { path: selected.path, at: at(state.selected) } : null,
+        goal: state.targetGoal.slice(),
+        distance: state.distanceGoal,
+        beforeFocus: state.distanceBeforeFocus,
+        beforeSelect: state.distanceBeforeSelect
+      };
+    }
+    function restoreCamera(memo) {
+      if (memo.folder) focusFolder(memo.folder.path, true);
+      if (state.focusSet) state.distanceBeforeFocus = memo.beforeFocus;
+      const page = !!memo.page && selectPath(memo.page.path);
+      if (page) state.distanceBeforeSelect = memo.beforeSelect;
+      else if (memo.page && !state.focusSet) {
+        state.targetGoal = [0, 0, 0];
+        state.distanceGoal = memo.beforeSelect || state.home;
+      }
+      // Même cadrage qu'avant, déplacé avec le point regardé.
+      const watched = page ? memo.page : !memo.page && state.focusSet ? memo.folder : null;
+      if (!watched) return;
+      const i = page ? state.selected : state.focusAnchor;
+      state.targetGoal = memo.goal.map((v, k) => v + state.layout.positions[i * 3 + k] - watched.at[k]);
+      state.distanceGoal = memo.distance;
     }
 
     // Vue de départ : la distance où tous les points tiennent dans la vue (un point très isolé, à lui

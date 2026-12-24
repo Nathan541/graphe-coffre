@@ -7,6 +7,7 @@ const obsidian = require("obsidian");
 const VIEW_TYPE = "graphe-coffre-view";
 const PAGE_TYPE = "graphe-coffre-page";
 const REFRESH_DELAY_MS = 1500;
+const SEARCH_COMMAND = "graphe-coffre:rechercher";
 // Index écrit par le module « Index du coffre ». Les notes, les PDF et les images décrits dans
 // « Métadonnées des fichiers.json » y ont leurs liens sortants (venus de leurs propriétés, ex. personnes).
 const INDEX_JSON = "Index du coffre.json";
@@ -61,6 +62,40 @@ function folderNote(app, folder) {
   return note instanceof obsidian.TFile ? note : null;
 }
 const isFolder = (f) => !!f && Array.isArray(f.children);
+
+// Boîte de réception : toute nouvelle note (Cmd+N, bouton « Nouvelle note », iPhone) y est créée. C'est le
+// réglage d'Obsidian « Emplacement par défaut des nouvelles notes » que le module renseigne, car il n'est pas
+// synchronisé sur l'iPhone et ne suit pas le dossier quand il change de nom.
+const INBOX_NAMES = ["inbox", "boîte de réception"];
+
+// Rang du nom dans INBOX_NAMES, numéro en tête ignoré (« 00 Inbox » → 0), -1 pour un autre dossier.
+function inboxRank(path) {
+  return INBOX_NAMES.indexOf(String(path || "").normalize("NFC").toLowerCase().replace(/^\d+\s+/, "").trim());
+}
+
+function findInbox(app) {
+  const root = app.vault.getRoot ? app.vault.getRoot() : null;
+  const found = ((root && root.children) || []).filter((f) => isFolder(f) && inboxRank(f.path) >= 0);
+  found.sort((a, b) => inboxRank(a.path) - inboxRank(b.path) || (a.path < b.path ? -1 : 1));
+  return found[0] || null;
+}
+
+// Un autre dossier existant, choisi dans les réglages d'Obsidian, est respecté.
+function applyInbox(app) {
+  const vault = app.vault;
+  if (typeof vault.getConfig !== "function" || typeof vault.setConfig !== "function") return false;
+  const inbox = findInbox(app);
+  if (!inbox) return false;
+  const chosen = vault.getConfig("newFileFolderPath");
+  const other = vault.getConfig("newFileLocation") === "folder" && inboxRank(chosen) < 0 && !!vault.getAbstractFileByPath(chosen || "");
+  if (!other) {
+    vault.setConfig("newFileLocation", "folder");
+    vault.setConfig("newFileFolderPath", inbox.path);
+  }
+  // Pièces jointes rangées dans la boîte de réception : même dossier, sinon Obsidian recréerait l'ancien.
+  if (inboxRank(vault.getConfig("attachmentFolderPath")) >= 0) vault.setConfig("attachmentFolderPath", inbox.path);
+  return true;
+}
 
 // Lit « Index du coffre.json » et renvoie Map(chemin du fichier → [chemins liés]) pour les notes et
 // les autres fichiers. Map vide si l'index est absent ou illisible (le graphe reste utilisable).
@@ -331,6 +366,8 @@ class GrapheCoffrePlugin extends obsidian.Plugin {
     // Onglet des pages ouvertes par-dessus le graphe, et panneau de lecture à côté de lui.
     this.pageLeaf = null;
     this.sideLeaf = null;
+    // Dernier élément cliqué : dit si l'on est devant le graphe quand rien n'a le clavier (onDeleteKey).
+    this.pressed = null;
     this.saveTimer = null;
     this.fileLinks = new Map();
     const stored = await this.loadData();
@@ -341,10 +378,12 @@ class GrapheCoffrePlugin extends obsidian.Plugin {
       delete saved.pageLinks;
     }
     this.settings = NeuronGraph.sanitizeSettings(saved);
+    this.searchHotkey = !!(stored && stored.searchHotkey);
     this.registerView(VIEW_TYPE, (leaf) => new GraphView(leaf, this));
     this.registerView(PAGE_TYPE, (leaf) => new PageView(leaf, this));
     this.addRibbonIcon("orbit", "Graphe du coffre", () => this.activateView());
     this.addCommand({ id: "ouvrir", name: "Ouvrir le graphe du coffre", callback: () => this.activateView() });
+    this.addCommand({ id: "rechercher", name: "Revenir au graphe et rechercher", callback: () => this.searchFromGraph() });
     // Menu « ••• » en haut d'une page : « Ouvrir dans le graphe » centre le graphe sur cette page.
     this.registerEvent(this.app.workspace.on("file-menu", (menu, file, source) => {
       if (source !== "more-options" || !(file instanceof obsidian.TFile)) return;
@@ -352,6 +391,14 @@ class GrapheCoffrePlugin extends obsidian.Plugin {
     }));
     this.app.workspace.onLayoutReady(() => {
       this.recallLeaves();
+      applyInbox(this.app);
+      // Dossier arrivé après l'ouverture (iPhone) ou renommé.
+      const onRootFolder = (f) => {
+        if (isFolder(f) && !f.path.includes("/")) applyInbox(this.app);
+      };
+      this.registerEvent(this.app.vault.on("create", onRootFolder));
+      this.registerEvent(this.app.vault.on("rename", onRootFolder));
+      this.claimSearchHotkey();
       const refresh = () => this.scheduleRefresh();
       this.registerEvent(this.app.vault.on("create", refresh));
       this.registerEvent(this.app.vault.on("delete", refresh));
@@ -385,6 +432,8 @@ class GrapheCoffrePlugin extends obsidian.Plugin {
         if (path && GOOGLE[path.slice(path.lastIndexOf(".") + 1).toLowerCase()]) ev.preventDefault();
       }, true);
       this.registerDomEvent(document, "keydown", (ev) => this.onKeyDown(ev), true);
+      this.registerDomEvent(document, "keydown", (ev) => this.onDeleteKey(ev), true);
+      this.registerDomEvent(document, "pointerdown", (ev) => { this.pressed = ev.target; }, true);
     }
   }
 
@@ -691,6 +740,63 @@ class GrapheCoffrePlugin extends obsidian.Plugin {
     }
   }
 
+  // Cmd+F : donné une seule fois à « Revenir au graphe et rechercher », puis modifiable dans les raccourcis
+  // d'Obsidian. Un raccourci personnalisé passe avant « Rechercher dans la note », qui a le même par défaut.
+  async claimSearchHotkey() {
+    if (this.searchHotkey) return;
+    const keys = this.app.hotkeyManager;
+    if (!keys || typeof keys.setHotkeys !== "function" || typeof keys.save !== "function") return;
+    keys.setHotkeys(SEARCH_COMMAND, [{ modifiers: ["Mod"], key: "F" }]);
+    await keys.save();
+    this.searchHotkey = true;
+    await this.persist();
+  }
+
+  // Même chose qu'Échap, puis le curseur dans la barre de recherche (« Recherche Évazion », sinon celle d'Obsidian).
+  async searchFromGraph() {
+    await this.returnToGraph();
+    const commands = this.app.commands;
+    if (!commands.executeCommandById("recherche-evazion:ouvrir")) commands.executeCommandById("global-search:open");
+  }
+
+  // Touche Supprimer devant le graphe : le fichier sélectionné va à la corbeille. Jamais un dossier, et jamais
+  // pendant une saisie.
+  onDeleteKey(ev) {
+    if (!ev || (ev.key !== "Backspace" && ev.key !== "Delete")) return;
+    if (ev.defaultPrevented || ev.isComposing || ev.repeat || ev.altKey || ev.ctrlKey || ev.shiftKey) return;
+    if (document.querySelector(".modal-container, .suggestion-container, .menu")) return;
+    const target = ev.target;
+    if (target && target.closest && target.closest("input, textarea, select, [contenteditable='true']")) return;
+    // Après un clic sur un point, la page s'affiche à côté et rien n'a le clavier : il est alors au graphe, sauf
+    // si le dernier clic était dans un autre panneau (la page d'à côté, l'explorateur).
+    const nowhere = !target || target === document.body || target === document.documentElement;
+    const pressed = nowhere && this.pressed && this.pressed.closest ? this.pressed.closest(".workspace-leaf") : null;
+    const view = this.visibleGraphViews().find((v) => (nowhere ? !pressed || pressed.contains(v.containerEl) : v.containerEl.contains(target)));
+    const selected = view && view.graph.getSelected();
+    const file = selected && this.app.vault.getAbstractFileByPath(selected.path);
+    if (!(file instanceof obsidian.TFile)) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    return this.trashFile(file);
+  }
+
+  // Corbeille choisie dans Obsidian. Si le réglage est « suppression définitive », celle de l'ordinateur.
+  async trashFile(file) {
+    const { vault, fileManager } = this.app;
+    try {
+      if (vault.getConfig("trashOption") === "none") await vault.trash(file, true);
+      else await fileManager.trashFile(file);
+    } catch (err) {
+      console.error("[Graphe du coffre]", err);
+      new obsidian.Notice(`« ${file.name} » n'a pas pu être supprimé.`);
+      return;
+    }
+    // Sa page, à côté du graphe, n'a plus rien à montrer, et son point disparaît tout de suite.
+    this.closeSide();
+    this.renderViews();
+    new obsidian.Notice(`« ${file.name} » est dans la corbeille.`);
+  }
+
   // Graphe → explorateur : déplie les parents et le dossier, le met en évidence et y fait défiler.
   // Aucun clic n'est simulé dans l'explorateur, donc pas d'aller-retour avec onExplorerClick.
   revealFolder(path) {
@@ -761,7 +867,7 @@ class GrapheCoffrePlugin extends obsidian.Plugin {
     if (this.saveTimer !== null) {
       window.clearTimeout(this.saveTimer);
       this.saveTimer = null;
-      this.saveData({ settings: this.settings, whiteLinks: true });
+      this.persist();
     }
   }
 
@@ -772,8 +878,14 @@ class GrapheCoffrePlugin extends obsidian.Plugin {
     if (this.saveTimer !== null) window.clearTimeout(this.saveTimer);
     this.saveTimer = window.setTimeout(() => {
       this.saveTimer = null;
-      this.saveData({ settings: this.settings, whiteLinks: true });
+      this.persist();
     }, 600);
+  }
+
+  persist() {
+    const data = { settings: this.settings, whiteLinks: true };
+    if (this.searchHotkey) data.searchHotkey = true;
+    return this.saveData(data);
   }
 
   // Relit les liens des notes et des autres fichiers dans l'index, puis redessine le graphe s'ils ont changé.
@@ -813,4 +925,4 @@ class GrapheCoffrePlugin extends obsidian.Plugin {
 
 module.exports = GrapheCoffrePlugin;
 module.exports.default = GrapheCoffrePlugin;
-module.exports.__internals = { VIEW_TYPE, PAGE_TYPE, collectVaultFiles, signature, googleUrlFromStub, GraphView, PageView, NeuronGraph };
+module.exports.__internals = { VIEW_TYPE, PAGE_TYPE, applyInbox, collectVaultFiles, signature, googleUrlFromStub, GraphView, PageView, NeuronGraph };

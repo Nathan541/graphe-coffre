@@ -161,9 +161,11 @@ test("chargement : vue, commande, bouton, écoute des changements", async () => 
   assert.ok(plugin.views[I.VIEW_TYPE]);
   assert.equal(plugin.commands[0].name, "Ouvrir le graphe du coffre");
   assert.equal(plugin.ribbons[0].title, "Graphe du coffre");
-  for (const ev of ["delete", "rename", "resolved"]) assert.equal(app.handlers[ev].length, 1, ev);
-  // « create » : mise à jour du graphe, plus relecture de « Index du coffre.json » (0.14.0), comme « modify ».
-  assert.equal(app.handlers.create.length, 2, "create");
+  for (const ev of ["delete", "resolved"]) assert.equal(app.handlers[ev].length, 1, ev);
+  // « rename » : mise à jour du graphe, plus suivi de la boîte de réception.
+  assert.equal(app.handlers.rename.length, 2, "rename");
+  // « create » : les mêmes, plus relecture de « Index du coffre.json » (0.14.0), comme « modify ».
+  assert.equal(app.handlers.create.length, 3, "create");
   assert.equal(app.handlers.modify.length, 1, "modify");
   plugin.onunload();
 });
@@ -717,4 +719,137 @@ test("disposition : la répulsion hiérarchique écarte les enfants de leur pare
   assert.ok(dist(0.5).folder > d0.folder && dist(0.5).folder < d1.folder);
   assert.equal(NG.sanitizeSettings({ hierarchy: 3 }).hierarchy, 1);
   assert.equal(NG.DEFAULT_SETTINGS.hierarchy, 0.3);
+});
+
+// Coffre réduit aux dossiers de la racine et aux réglages d'Obsidian.
+function configApp(folders, config) {
+  const all = folders.map((p) => ({ path: p, children: [] }));
+  return {
+    config,
+    vault: {
+      getRoot: () => ({ path: "/", children: all }),
+      getAbstractFileByPath: (p) => all.find((f) => f.path === p) || null,
+      getConfig: (k) => config[k],
+      setConfig: (k, v) => { config[k] = v; }
+    }
+  };
+}
+
+test("boîte de réception : dossier par défaut des nouvelles notes", () => {
+  // Réglages d'origine d'Obsidian (iPhone) : note à la racine.
+  let app = configApp(["00 Inbox", "01 Projets"], { newFileLocation: "root", attachmentFolderPath: "/" });
+  assert.equal(I.applyInbox(app), true);
+  assert.deepEqual(app.config, { newFileLocation: "folder", newFileFolderPath: "00 Inbox", attachmentFolderPath: "/" });
+
+  // Dossier renommé hors d'Obsidian : le réglage suit, pièces jointes comprises.
+  const old = "00 Boîte de réception";
+  app = configApp(["00 Inbox"], { newFileLocation: "folder", newFileFolderPath: old, attachmentFolderPath: old });
+  I.applyInbox(app);
+  assert.deepEqual(app.config, { newFileLocation: "folder", newFileFolderPath: "00 Inbox", attachmentFolderPath: "00 Inbox" });
+
+  // Ancien nom, accents décomposés comme sur un Mac.
+  app = configApp([old.normalize("NFD")], { newFileLocation: "root" });
+  I.applyInbox(app);
+  assert.equal(app.config.newFileFolderPath, old.normalize("NFD"));
+
+  // Autre dossier existant choisi par l'utilisateur : respecté.
+  app = configApp(["00 Inbox", "01 Projets"], { newFileLocation: "folder", newFileFolderPath: "01 Projets" });
+  I.applyInbox(app);
+  assert.equal(app.config.newFileFolderPath, "01 Projets");
+
+  // Pas de boîte de réception : rien ne change.
+  app = configApp(["01 Projets"], { newFileLocation: "root" });
+  assert.equal(I.applyInbox(app), false);
+  assert.deepEqual(app.config, { newFileLocation: "root" });
+});
+
+test("Cmd+F : raccourci posé une seule fois, puis graphe et barre de recherche", async () => {
+  const app = fakeApp(["a.md"], {});
+  const set = [];
+  app.hotkeyManager = { setHotkeys: (id, keys) => set.push([id, keys]), save: async () => {} };
+  const plugin = new Plugin_(app);
+  await plugin.onload();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.deepEqual(set, [["graphe-coffre:rechercher", [{ modifiers: ["Mod"], key: "F" }]]]);
+  assert.equal(app.__data.searchHotkey, true);
+  plugin.onunload();
+  const again = new Plugin_(app);
+  await again.onload();
+  assert.equal(set.length, 1, "raccourci changé par l'utilisateur : jamais remis");
+  again.onunload();
+
+  const calls = [];
+  let known = true;
+  again.returnToGraph = async () => calls.push("graphe");
+  app.commands = { executeCommandById: (id) => { calls.push(id); return id !== "recherche-evazion:ouvrir" || known; } };
+  await again.searchFromGraph();
+  assert.deepEqual(calls, ["graphe", "recherche-evazion:ouvrir"]);
+  known = false;
+  calls.length = 0;
+  await again.searchFromGraph();
+  assert.deepEqual(calls, ["graphe", "recherche-evazion:ouvrir", "global-search:open"]);
+});
+
+test("Supprimer : corbeille pour le fichier sélectionné, clavier dans le graphe seulement", async () => {
+  const doc = globalThis.document;
+  const body = {};
+  let modal = null;
+  globalThis.document = { body, documentElement: {}, querySelector: () => modal };
+  try {
+    const app = fakeApp(["a.md", "P/doc.gdoc"], {});
+    const trashed = [];
+    let option = "system";
+    app.vault.getConfig = () => option;
+    app.vault.trash = async (f, system) => trashed.push(["ordinateur", f.path, system]);
+    app.fileManager = { trashFile: async (f) => trashed.push(["réglage", f.path]) };
+    const plugin = new Plugin_(app);
+    const view = new I.GraphView({ app }, plugin);
+    const inGraph = { closest: () => null };
+    let selected = { kind: "note", path: "a.md" };
+    view.contentEl = { clientWidth: 300, clientHeight: 300 };
+    view.containerEl = { contains: (el) => el === inGraph };
+    view.graph = { focusFolder() {}, getSelected: () => selected };
+    app.workspace.getLeavesOfType = () => [{ view }];
+    app.workspace.iterateAllLeaves = () => {};
+    let stopped = 0;
+    const press = (target, more) => plugin.onDeleteKey(Object.assign({ key: "Backspace", target, preventDefault: () => stopped++, stopPropagation() {} }, more));
+
+    await press(inGraph);
+    await press(inGraph, { key: "Delete", metaKey: true });
+    assert.deepEqual(trashed, [["réglage", "a.md"], ["réglage", "a.md"]]);
+    assert.equal(stopped, 2);
+
+    // Réglage « suppression définitive » : corbeille quand même.
+    option = "none";
+    selected = { kind: "file", path: "P/doc.gdoc" };
+    await press(body);
+    assert.deepEqual(trashed.pop(), ["ordinateur", "P/doc.gdoc", true]);
+
+    // Clavier nulle part : compté pour le graphe, sauf si le dernier clic était dans un autre panneau.
+    const leaf = (graph) => ({ closest: () => ({ contains: (el) => graph && el === view.containerEl }) });
+    option = "system";
+    plugin.pressed = leaf(true);
+    await press(body);
+    assert.deepEqual(trashed.pop(), ["réglage", "P/doc.gdoc"]);
+    plugin.pressed = leaf(false);
+    trashed.length = 0;
+    await press(body);
+    assert.deepEqual(trashed, []);
+
+    // Ignoré : note ou champ de saisie, fenêtre ouverte, dossier ou rien de sélectionné, touche maintenue.
+    await press({ closest: () => null });
+    await press({ closest: () => ({}) });
+    await press(inGraph, { repeat: true });
+    modal = {};
+    await press(inGraph);
+    modal = null;
+    selected = { kind: "folder", path: "P" };
+    await press(inGraph);
+    selected = null;
+    await press(inGraph);
+    assert.deepEqual(trashed, []);
+    assert.equal(stopped, 4);
+  } finally {
+    globalThis.document = doc;
+  }
 });
