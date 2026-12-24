@@ -35,8 +35,7 @@
 .ng-legend.ng-focusing .ng-legend-row.ng-on { opacity: 1; color: var(--text-normal, #dadada); font-weight: 600; background: var(--background-modifier-hover, rgba(255,255,255,0.07)); }
 .ng-legend-row i { flex: none; width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
 .ng-dark .ng-legend-row i { box-shadow: 0 0 8px currentColor; }
-.ng-legend-row span:not(.ng-legend-count) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ng-legend-count { color: var(--text-muted, #a3a3a3); opacity: 0.75; font-variant-numeric: tabular-nums; }
+.ng-legend-row span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ng-controls, .ng-card, .ng-panel { background: var(--ng-surface); border: 1px solid var(--ng-line); -webkit-backdrop-filter: blur(18px) saturate(1.2); backdrop-filter: blur(18px) saturate(1.2); }
 /* Une seule barre pour les actions de la vue. */
 .ng-controls { position: absolute; right: 16px; top: 14px; display: flex; gap: 2px; padding: 3px; border-radius: 11px; }

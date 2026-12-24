@@ -730,6 +730,14 @@ test("disposition : la répulsion hiérarchique écarte les enfants de leur pare
   assert.equal(NG.DEFAULT_SETTINGS.hierarchy, 0.3);
 });
 
+test("dossier de premier niveau vide : absent du graphe et de la légende, sous-dossier vide conservé", () => {
+  const NG = I.NeuronGraph;
+  const g = NG.buildGraphFromFiles([{ path: "inbox", kind: "folder" }, { path: "00 Inbox/a.md", links: [] }, { path: "00 Inbox/Vide", kind: "folder" }]);
+  assert.deepEqual(g.groups.map((x) => x.name), ["00 Inbox"]);
+  assert.ok(!g.nodes.some((n) => n.path === "inbox"));
+  assert.ok(g.nodes.some((n) => n.path === "00 Inbox/Vide"));
+});
+
 // Coffre réduit aux dossiers de la racine et aux réglages d'Obsidian.
 function configApp(folders, config) {
   const all = folders.map((p) => ({ path: p, children: [] }));

@@ -6,7 +6,7 @@ Module Obsidian qui affiche le coffre en graphe 3D : filaments blancs, lumières
 
 - Les dossiers de premier niveau, même vides, sont répartis autour du centre sans se chevaucher.
 - Chaque dossier de premier niveau a sa couleur et forme une gerbe, signalée par un grand numéro (« 01 ») et son titre en dessous. Le bloc grandit et rétrécit avec le zoom.
-- Palette unique pour le graphe, la légende et sa jauge : `#d7370f`, `#fff15a`, `#ef74db`, `#162afb`, `#63f1ff`, `#50f471` (d'après la série « Neurones » de Colorpong). La jauge est proportionnelle au nombre de fichiers de chaque dossier.
+- Palette unique pour le graphe, la légende et sa jauge : `#d7370f`, `#fff15a`, `#ef74db`, `#162afb`, `#63f1ff`, `#50f471` (d'après la série « Neurones » de Colorpong). La jauge est proportionnelle au nombre de fichiers de chaque dossier (nombre au survol). Un dossier de premier niveau sans aucun fichier n'apparaît ni dans la légende, ni dans le graphe.
 - Une sphère de poussière très fine entoure le graphe. L'intérieur reste dégagé, le reste de la poussière flotte à l'extérieur.
 - Les dossiers et les notes sont reliés par l'arborescence. Les liens `[[ ]]` entre notes, ceux du contenu des pages comme ceux des propriétés, sont des filaments qui traversent les gerbes.
 - Les liens des PDF et des images (par exemple les personnes indiquées dans leurs propriétés) sont lus dans `Index du coffre.json`, tenu à jour par le module « Index du coffre », et dessinés comme ceux des notes. Le graphe les relit à chaque mise à jour de cet index.

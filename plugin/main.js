@@ -330,8 +330,11 @@ const NeuronGraph = (function () {
       return parent;
     };
     const sorted = files.slice().sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+    // Un dossier de premier niveau sans aucun fichier n'a ni point dans le graphe, ni ligne dans la légende.
+    const filled = new Set(sorted.filter((f) => f.kind !== "folder").map((f) => f.path.split("/")[0]));
     for (const f of sorted) {
       if (f.kind === "folder") {
+        if (!filled.has(f.path.split("/")[0])) continue;
         folderOf(`${f.path}/_`);
         continue;
       }
@@ -1579,10 +1582,7 @@ void main() {
         const dot = doc.createElement("i");
         const name = doc.createElement("span");
         name.textContent = grp.name;
-        const count = doc.createElement("span");
-        count.className = "ng-legend-count";
-        count.textContent = String(counts[gi]);
-        row.append(dot, name, count);
+        row.append(dot, name);
         // Clic ou toucher : focus sur le dossier ; second clic : retour à la vue d'ensemble.
         row.addEventListener("click", (ev) => {
           ev.stopPropagation();
@@ -2824,8 +2824,7 @@ void main() {
 .ng-legend.ng-focusing .ng-legend-row.ng-on { opacity: 1; color: var(--text-normal, #dadada); font-weight: 600; background: var(--background-modifier-hover, rgba(255,255,255,0.07)); }
 .ng-legend-row i { flex: none; width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
 .ng-dark .ng-legend-row i { box-shadow: 0 0 8px currentColor; }
-.ng-legend-row span:not(.ng-legend-count) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ng-legend-count { color: var(--text-muted, #a3a3a3); opacity: 0.75; font-variant-numeric: tabular-nums; }
+.ng-legend-row span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ng-controls, .ng-card, .ng-panel { background: var(--ng-surface); border: 1px solid var(--ng-line); -webkit-backdrop-filter: blur(18px) saturate(1.2); backdrop-filter: blur(18px) saturate(1.2); }
 /* Une seule barre pour les actions de la vue. */
 .ng-controls { position: absolute; right: 16px; top: 14px; display: flex; gap: 2px; padding: 3px; border-radius: 11px; }
