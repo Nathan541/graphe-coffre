@@ -870,3 +870,61 @@ test("Supprimer : corbeille pour le fichier sélectionné, clavier dans le graph
     globalThis.document = doc;
   }
 });
+
+test("Supprimer : fichier cliqué dans l'explorateur, tant que rien n'est cliqué ni tapé ensuite", async () => {
+  const doc = globalThis.document;
+  globalThis.document = { body: {}, documentElement: {}, querySelector: () => null };
+  try {
+    const app = fakeApp(["a.md", "b.md"], {});
+    const trashed = [];
+    let shown = "a.md";
+    app.vault.getConfig = () => "system";
+    app.fileManager = { trashFile: async (f) => trashed.push(f.path) };
+    app.workspace.getLeavesOfType = () => [];
+    app.workspace.iterateAllLeaves = () => {};
+    app.workspace.getActiveFile = () => app.vault.getAbstractFileByPath(shown);
+    const plugin = new Plugin_(app);
+    plugin.showFile = () => {};
+    let stopped = 0;
+    const title = { getAttribute: () => "a.md" };
+    const row = { closest: (sel) => (sel === ".nav-files-container" || sel === ".nav-file-title" ? title : null) };
+    const click = () => plugin.onExplorerClick({ target: row, button: 0, preventDefault() {}, stopPropagation() {} });
+    const editor = { closest: (sel) => (sel.includes("contenteditable") ? {} : null) };
+    const field = { closest: (sel) => (sel.includes("input") ? {} : null) };
+    const press = (key, target = editor, more) => plugin.onDeleteKey(Object.assign({ key, target, preventDefault: () => stopped++, stopPropagation() {} }, more));
+
+    // Le curseur est dans la note ouverte par le clic, mais rien n'y a été tapé. Cmd + ⌫ aussi, comme le Finder.
+    click();
+    await press("Backspace");
+    click();
+    await press("Meta");
+    await press("Backspace", editor, { metaKey: true });
+    assert.deepEqual(trashed, ["a.md", "a.md"]);
+    assert.equal(stopped, 2);
+
+    // Une seule fois par clic, plus rien après une touche, un champ, un autre fichier affiché, Option + ⌫.
+    await press("Backspace");
+    click();
+    await press("x");
+    await press("Backspace");
+    click();
+    await press("Backspace", field);
+    click();
+    shown = "b.md";
+    await press("Backspace");
+    shown = "a.md";
+    click();
+    await press("Backspace", editor, { altKey: true });
+    await press("Backspace");
+    assert.equal(trashed.length, 2);
+    assert.equal(stopped, 2);
+
+    // Touche maintenue pendant la suppression : arrêtée avant la note.
+    plugin.trashing = true;
+    await press("Backspace", editor, { repeat: true });
+    assert.equal(stopped, 3);
+    assert.equal(trashed.length, 2);
+  } finally {
+    globalThis.document = doc;
+  }
+});
