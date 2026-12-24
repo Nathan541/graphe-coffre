@@ -62,6 +62,13 @@ function folderNote(app, folder) {
   return note instanceof obsidian.TFile ? note : null;
 }
 const isFolder = (f) => !!f && Array.isArray(f.children);
+// Fichier qu'Obsidian affiche lui-même (note, PDF, image, son…). Les autres s'ouvrent dans une autre
+// application, comme les fichiers Google, même quand un module déclare leur extension.
+function shownByObsidian(app, file) {
+  if (file.extension === "md") return true;
+  const registry = app.viewRegistry;
+  return !GOOGLE[extensionOf(file)] && !!registry && !!registry.getTypeByExtension(extensionOf(file));
+}
 
 // Boîte de réception : toute nouvelle note (Cmd+N, bouton « Nouvelle note », iPhone) y est créée. C'est le
 // réglage d'Obsidian « Emplacement par défaut des nouvelles notes » que le module renseigne, car il n'est pas
@@ -256,8 +263,8 @@ class GraphView extends obsidian.ItemView {
   }
 }
 
-// Page d'un élément qui n'est pas une note : un fichier (Google Sheets, PDF, image…) avec un bouton qui
-// l'ouvre, ou un dossier sans note avec son contenu. C'est une vue de fichier : le panneau « Propriétés et
+// Page d'un élément qu'Obsidian n'affiche pas : un fichier d'une autre application (Google Sheets, Figma…)
+// avec un bouton qui l'ouvre, ou un dossier sans note avec son contenu. C'est une vue de fichier : le panneau « Propriétés et
 // rétroliens » la suit comme il suit une note.
 class PageView extends obsidian.FileView {
   constructor(leaf, plugin) {
@@ -281,7 +288,7 @@ class PageView extends obsidian.FileView {
   getIcon() {
     if (!this.file) return "folder";
     const google = GOOGLE[extensionOf(this.file)];
-    return google ? google.icon : IMAGES.has(extensionOf(this.file)) ? "image" : "file";
+    return google ? google.icon : "file";
   }
   getState() {
     const state = super.getState() || {};
@@ -332,10 +339,6 @@ class PageView extends obsidian.FileView {
     if (typeof props.resume === "string" && props.resume.trim()) sheet.createEl("p", { cls: "graphe-page-resume", text: props.resume });
     const button = sheet.createEl("button", { cls: "mod-cta graphe-page-ouvrir", text: google ? `Ouvrir dans ${google.label}` : "Ouvrir le fichier" });
     button.addEventListener("click", () => this.plugin.openFileItself(file, this.leaf));
-    if (!IMAGES.has(extensionOf(file))) return;
-    const img = sheet.createEl("img", { cls: "graphe-page-image" });
-    img.alt = file.basename;
-    img.src = this.app.vault.getResourcePath(file);
   }
   drawFolder(sheet, folder) {
     const archives = archivesApi(this.app);
@@ -526,16 +529,17 @@ class GrapheCoffrePlugin extends obsidian.Plugin {
     this.syncChrome();
   }
 
-  // Affiche un élément dans un onglet : une note telle quelle, un autre fichier par sa page (avec le bouton
-  // qui l'ouvre), un dossier par sa note s'il en a une, sinon par la liste de son contenu.
+  // Affiche un élément dans un onglet : ce qu'Obsidian sait afficher (note, PDF, image…) tel quel, un fichier
+  // d'une autre application par sa page (avec le bouton qui l'ouvre), un dossier par sa note s'il en a une,
+  // sinon par la liste de son contenu.
   async openPage(leaf, target) {
-    const note = isFolder(target) ? folderNote(this.app, target) : target.extension === "md" ? target : null;
-    if (note) return leaf.openFile(note, { active: true });
+    const file = isFolder(target) ? folderNote(this.app, target) : shownByObsidian(this.app, target) ? target : null;
+    if (file) return leaf.openFile(file, { active: true });
     await leaf.setViewState({ type: PAGE_TYPE, active: true, state: isFolder(target) ? { folder: target.path } : { file: target.path } });
   }
 
-  // Bouton de la page d'un fichier : Google dans le navigateur, le reste dans Obsidian ou, à défaut, dans
-  // l'application du Mac.
+  // Bouton de la page d'un fichier : Google dans le navigateur, le reste dans l'application du Mac (ou dans
+  // Obsidian, si un module sait l'afficher depuis).
   async openFileItself(file, leaf) {
     if (GOOGLE[extensionOf(file)]) {
       const url = await googleUrl(this.app, file);
@@ -543,9 +547,7 @@ class GrapheCoffrePlugin extends obsidian.Plugin {
       else new obsidian.Notice("Adresse Google introuvable pour ce fichier.");
       return;
     }
-    const registry = this.app.viewRegistry;
-    const known = !registry || !registry.getTypeByExtension || registry.getTypeByExtension(file.extension);
-    if (known || !this.app.openWithDefaultApp) await leaf.openFile(file, { active: true });
+    if (shownByObsidian(this.app, file) || !this.app.openWithDefaultApp) await leaf.openFile(file, { active: true });
     else this.app.openWithDefaultApp(file.path);
   }
 

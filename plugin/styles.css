@@ -193,7 +193,6 @@
 .graphe-page-feuille .graphe-page-titre { margin: 6px 0 0; font-family: var(--inline-title-font, inherit); font-size: var(--inline-title-size, 1.8em); font-weight: var(--inline-title-weight, 700); line-height: var(--inline-title-line-height, 1.2); color: var(--inline-title-color, var(--text-normal)); overflow-wrap: anywhere; }
 .graphe-page-resume { margin: 12px 0 0; color: var(--text-muted); line-height: var(--line-height-normal, 1.5); }
 .graphe-page-feuille .graphe-page-ouvrir { margin-top: 20px; }
-.graphe-page-image { display: block; max-width: 100%; max-height: 70vh; margin-top: 24px; border-radius: var(--radius-m, 8px); }
 .graphe-page-liste { display: flex; flex-direction: column; margin: 20px -10px 0; }
 .graphe-page-liste .graphe-page-ligne { display: flex; align-items: center; justify-content: flex-start; gap: 10px; width: 100%; height: auto; min-height: 34px; padding: 6px 10px; font-size: var(--font-text-size, 16px); text-align: left; white-space: normal; overflow-wrap: anywhere; color: var(--text-normal); background: none; border: 0; border-radius: var(--radius-s, 4px); box-shadow: none; cursor: pointer; }
 .graphe-page-liste .graphe-page-ligne:hover { background: var(--background-modifier-hover); }

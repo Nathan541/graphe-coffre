@@ -89,6 +89,7 @@ function fakeApp(paths, resolved, props) {
   return {
     opened,
     handlers,
+    viewRegistry: { getTypeByExtension: (ext) => ({ md: "markdown", pdf: "pdf", png: "image" })[ext] },
     vault: {
       getFiles: () => files,
       getName: () => "coffre",
@@ -182,8 +183,11 @@ function fakeLeaf(extra) {
   return leaf;
 }
 
-test("page d'un élément : note telle quelle, autre fichier et dossier sans note par leur page", async () => {
-  const app = fakeApp(["P/P.md", "P/doc.gsheet", "P/img.png"], {});
+test("page d'un élément : note, PDF et image tels quels, fichier d'une autre app et dossier sans note par leur page", async () => {
+  const app = fakeApp(["P/P.md", "P/doc.gsheet", "P/img.png", "P/x.pdf", "P/m.fig"], {});
+  // Un module peut déclarer les fichiers Google : ils quittent quand même Obsidian, donc page avec bouton.
+  const known = app.viewRegistry.getTypeByExtension;
+  app.viewRegistry.getTypeByExtension = (ext) => (ext === "gsheet" ? "google" : known(ext));
   const plugin = new Plugin_(app);
   const leaf = fakeLeaf();
   const get = app.vault.getAbstractFileByPath;
@@ -191,13 +195,13 @@ test("page d'un élément : note telle quelle, autre fichier et dossier sans not
   await plugin.openPage(leaf, get("P/doc.gsheet"));
   await plugin.openPage(leaf, { path: "P", name: "P", children: [] });
   await plugin.openPage(leaf, { path: "Q", name: "Q", children: [] });
-  assert.deepEqual(leaf.shown, ["P/P.md", `${I.PAGE_TYPE}:P/doc.gsheet`, "P/P.md", `${I.PAGE_TYPE}:Q`]);
+  for (const p of ["P/img.png", "P/x.pdf", "P/m.fig"]) await plugin.openPage(leaf, get(p));
+  assert.deepEqual(leaf.shown, ["P/P.md", `${I.PAGE_TYPE}:P/doc.gsheet`, "P/P.md", `${I.PAGE_TYPE}:Q`, "P/img.png", "P/x.pdf", `${I.PAGE_TYPE}:P/m.fig`]);
 });
 
 test("bouton de la page d'un fichier : Google dans le navigateur, sinon Obsidian, sinon l'application du Mac", async () => {
   const app = fakeApp(["b.gsheet", "c.pdf", "d.fig"], {});
   app.vault.read = async () => JSON.stringify({ doc_id: "abc-12_Z" });
-  app.viewRegistry = { getTypeByExtension: (e) => (e === "pdf" ? "pdf" : undefined) };
   const outside = [];
   app.openWithDefaultApp = (p) => outside.push(p);
   const plugin = new Plugin_(app);
@@ -446,7 +450,7 @@ test("clic sur un point du graphe : page à côté, dans un panneau réutilisé,
   await plugin.openBeside("P/x.md", graphLeaf);
   await plugin.openBeside("P/doc.pdf", graphLeaf);
   delete doc.activeElement;
-  assert.deepEqual(plugin.sideLeaf.shown, ["P/x.md", `${I.PAGE_TYPE}:P/doc.pdf`]);
+  assert.deepEqual(plugin.sideLeaf.shown, ["P/x.md", "P/doc.pdf"]);
   assert.equal(splits, 1, "panneau créé une fois puis réutilisé");
   assert.equal(blurred, 2);
 });
