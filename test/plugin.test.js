@@ -698,6 +698,42 @@ test("menu ••• d'une page : « Ouvrir dans le graphe »", async () => {
   plugin.onunload();
 });
 
+test("clic droit de l'explorateur : « Révéler dans le graphique », fichier, dossier et élément absent", async () => {
+  globalThis.document = globalThis.document || {};
+  const app = fakeApp(["P/a.md", "Index du coffre.json"], {});
+  const folder = { path: "P", name: "P", children: [] };
+  const plugin = new Plugin_(app);
+  await plugin.onload();
+  const calls = [];
+  const view = new I.GraphView({ app }, plugin);
+  let key = null;
+  view.graph = {
+    selectPath: (p) => (p === "P/a.md" ? !!calls.push(`fichier ${p}`) : false),
+    focusFolder: (p, force) => { calls.push(`dossier ${p} ${force}`); key = `dir:${p}`; },
+    getFocusKey: () => key
+  };
+  plugin.activateView = async () => (calls.push("graphe"), { view });
+  plugin.openBeside = plugin.openOver = async () => calls.push("page");
+  plugin.showProperties = (p) => calls.push(`propriétés ${p}`);
+  const menuFor = (target, source) => {
+    const items = [];
+    const menu = { addItem(cb) { const it = { setSection(s) { this.section = s; return this; }, setTitle(t) { this.title = t; return this; }, setIcon(i) { this.icon = i; return this; }, onClick(f) { this.click = f; return this; } }; cb(it); items.push(it); return this; } };
+    for (const handler of app.handlers["file-menu"]) handler(menu, target, source);
+    return items;
+  };
+  const get = app.vault.getAbstractFileByPath;
+  assert.deepEqual(menuFor(folder, "more-options"), [], "rien de neuf dans les autres menus");
+  const [entry, ...rest] = menuFor(get("P/a.md"), "file-explorer-context-menu");
+  assert.deepEqual([entry.section, entry.title, rest.length], ["system", "Révéler dans le graphique", 0]);
+  await entry.click();
+  await plugin.revealInGraph(folder);
+  assert.deepEqual(calls, ["graphe", "fichier P/a.md", "propriétés P/a.md", "graphe", "dossier P true", "propriétés P"], "graphe seul, sans page");
+  calls.length = 0;
+  await plugin.revealInGraph(get("Index du coffre.json"));
+  assert.deepEqual(calls, ["graphe"], "élément absent du graphe : un message, rien d'autre");
+  plugin.onunload();
+});
+
 test("disposition : la répulsion hiérarchique écarte les enfants de leur parent", () => {
   const NG = I.NeuronGraph;
   const files = [{ path: "0 Vide/.keep", kind: "folder", links: [] }, { path: "3 Vide", kind: "folder", links: [] }];

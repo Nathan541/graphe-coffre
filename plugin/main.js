@@ -3371,6 +3371,11 @@ class GrapheCoffrePlugin extends obsidian.Plugin {
       if (source !== "more-options" || !(file instanceof obsidian.TFile)) return;
       menu.addItem((item) => item.setTitle("Ouvrir dans le graphe").setIcon("orbit").onClick(() => this.openInGraph(file.path)));
     }));
+    // Clic droit dans l'explorateur : l'entrée se range dans le groupe « system », avec « Révéler dans le Finder ».
+    this.registerEvent(this.app.workspace.on("file-menu", (menu, target, source) => {
+      if (source !== "file-explorer-context-menu") return;
+      menu.addItem((item) => item.setSection("system").setTitle("Révéler dans le graphique").setIcon("orbit").onClick(() => this.revealInGraph(target)));
+    }));
     this.app.workspace.onLayoutReady(() => {
       this.recallLeaves();
       applyInbox(this.app);
@@ -3511,6 +3516,32 @@ class GrapheCoffrePlugin extends obsidian.Plugin {
       }
       await new Promise((resolve) => window.setTimeout(resolve, 50));
     }
+    this.syncChrome();
+  }
+
+  // Clic droit de l'explorateur : le graphe seul, au premier plan, centré sur le fichier ou le dossier.
+  async revealInGraph(target) {
+    const archives = archivesApi(this.app);
+    if (archives && archives.estMasque(target.path)) archives.afficher(true);
+    const ws = this.app.workspace;
+    this.closeSide();
+    const leaf = await this.activateView();
+    if (leaf && ws.setActiveLeaf) ws.setActiveLeaf(leaf, { focus: true });
+    if (obsidian.Platform && obsidian.Platform.isMobile && ws.leftSplit && ws.leftSplit.collapse) ws.leftSplit.collapse();
+    // Le temps que l'onglet se crée, ou que les archives rejoignent le graphe.
+    let found = false;
+    for (let tries = 0; !found && tries < 30; tries++) {
+      if (tries) await new Promise((resolve) => window.setTimeout(resolve, 50));
+      const view = leaf && leaf.view;
+      if (!(view instanceof GraphView) || !view.graph) continue;
+      if (isFolder(target)) {
+        view.graph.focusFolder(target.path, true);
+        found = view.graph.getFocusKey() === `dir:${target.path}`;
+      } else found = view.graph.selectPath(target.path);
+      if (found) view.focusStage();
+    }
+    if (found) this.showProperties(target.path);
+    else new obsidian.Notice(`« ${target.name} » n'apparaît pas dans le graphe.`);
     this.syncChrome();
   }
 
