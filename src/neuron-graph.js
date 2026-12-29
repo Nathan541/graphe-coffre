@@ -1,6 +1,6 @@
 /*
  * Neuron Graph : graphe 3D du coffre, rendu en WebGL pur (aucune bibliothèque).
- * Filaments courbes multicolores qui ondulent, nœuds lumineux, rotation lente, bascule 2D / 3D.
+ * Filaments courbes multicolores qui ondulent, nœuds à bord net, rotation lente, bascule 2D / 3D.
  * Utilisable dans une page web (prototype) et dans un module Obsidian (ordinateur et mobile).
  */
 (function (root, factory) {
@@ -781,17 +781,6 @@ void main() {
   float a = (1.0 - smoothstep(0.8, 1.0, r2)) * vColor.a;
   gl_FragColor = vec4(vColor.rgb * a, a);
 }`;
-  // Lueur autour des points, sur fond sombre.
-  const HALO_FS = `
-precision mediump float;
-varying vec4 vColor;
-void main() {
-  vec2 d = gl_PointCoord - vec2(0.5);
-  float r2 = dot(d, d) * 4.0;
-  if (r2 > 1.0) discard;
-  float a = pow(1.0 - r2, 3.0) * vColor.a * 0.3;
-  gl_FragColor = vec4(vColor.rgb * a, a);
-}`;
 
   // Le halo reste en haut à droite et suit le zoom : il s'écarte et grandit quand on s'approche, un peu moins
   // vite que la sphère puisqu'il est derrière elle. Son centre ne sort jamais de l'écran.
@@ -1075,7 +1064,6 @@ void main() {
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, -1, 1, -1, 0, 1, 1, 1]), gl.STATIC_DRAW);
     const pointProg = program(gl, POINT_VS, POINT_FS);
     const nodeProg = program(gl, POINT_VS, NODE_FS);
-    const haloProg = program(gl, POINT_VS, HALO_FS);
     const lightProg = program(gl, LIGHT_VS, LIGHT_FS);
     const coronaProg = program(gl, CORONA_VS, CORONA_FS);
     const lightBuf = gl.createBuffer();
@@ -2484,10 +2472,10 @@ void main() {
       gl.drawArrays(gl.POINTS, 0, state.lightCount);
       disableAll(lightProg);
     }
-    function drawNodes(prog, scale) {
+    function drawNodes(prog) {
       gl.useProgram(prog.p);
       setCommon(prog);
-      gl.uniform1f(prog.uniforms.uPx, state.height * 0.0012 * scale * Math.sqrt(state.unit));
+      gl.uniform1f(prog.uniforms.uPx, state.height * 0.0012 * Math.sqrt(state.unit));
       gl.uniform1f(prog.uniforms.uDim, state.dim);
       gl.uniform1f(prog.uniforms.uTwinkle, 0);
       gl.uniform1f(prog.uniforms.uDrift, 0);
@@ -2619,13 +2607,7 @@ void main() {
 
       if (state.settings.lights > 0 && state.lightCount) drawLights();
 
-      // Nœuds : une lueur, puis le point.
-      if (!state.theme.light) {
-        gl.blendFunc(gl.ONE, gl.ONE);
-        drawNodes(haloProg, 3.4);
-        gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-      }
-      drawNodes(nodeProg, 1);
+      drawNodes(nodeProg);
 
       placeLabels();
     }
