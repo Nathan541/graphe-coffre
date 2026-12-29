@@ -1052,3 +1052,18 @@ test("Supprimer : fichier cliqué dans l'explorateur, tant que rien n'est cliqu�
     globalThis.document = doc;
   }
 });
+
+test("halo : un rond en haut à droite, qui grandit avec le zoom sans quitter l'écran", () => {
+  const { haloDisc } = I.NeuronGraph._internals;
+  for (const [width, height] of [[1400, 880], [390, 780]]) {
+    const fit = width < height ? 1.93 : 1;
+    const at = (distance) => haloDisc({ width, height, shift: 0, focal: 2.365, unit: 1, overview: 2.94 * fit, distance: distance * fit });
+    const discs = [6, 4, 2.94, 2, 1, 0.3].map(at);
+    discs.forEach((disc, i) => {
+      // Origine en bas à gauche : à droite et au-dessus du centre, dans l'écran.
+      assert.ok(disc.x > width / 2 && disc.x < width, `x ${disc.x}`);
+      assert.ok(disc.y > height / 2 && disc.y < height, `y ${disc.y}`);
+      if (i) assert.ok(disc.radius > discs[i - 1].radius);
+    });
+  }
+});

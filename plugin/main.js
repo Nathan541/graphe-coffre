@@ -111,7 +111,7 @@ const NeuronGraph = (function () {
     // parent (sous-dossiers 3 fois plus loin à 100 %, fichiers 2 fois).
     hierarchy: 0.3,
     rotation: 0.1,
-    // Léger halo rouge et orange autour du graphe.
+    // Léger halo rouge et orange, un rond de lumière en haut à droite.
     halo: 0.5,
     dust: 1,
     sphere: true,
@@ -212,6 +212,11 @@ const NeuronGraph = (function () {
   const MIN_DISTANCE = 0.3;
   // Vue globale (au départ et avec Échap) : recul par rapport à la distance où le graphe remplit la vue.
   const OVERVIEW = 1.25;
+  // Halo : place et rayon en vue globale (en rayons de la sphère), et recul derrière elle.
+  const HALO_X = 0.88;
+  const HALO_Y = 0.66;
+  const HALO_RADIUS = 0.42;
+  const HALO_DEPTH = 1.2;
   // Hiérarchie des noms : échelle typographique de ratio 1,25. Le titre sous le numéro d'un
   // dossier de premier niveau mesure NUM_TITLE_EM × la taille du numéro (16 px à la vue de
   // départ) ; chaque niveau plus bas est 1,25 fois plus petit, et un fichier est encore un cran
@@ -792,9 +797,20 @@ void main() {
   gl_FragColor = vec4(vColor.rgb * a, a);
 }`;
 
-  // Halo rouge et orange : la lumière d'un astre caché derrière la sphère. Il est posé au fond de l'écran,
-  // le plus fort au bord de la sphère, presque éteint en son centre, et se perd doucement vers l'extérieur.
-  // Un grain très fin évite les bandes de couleur sur fond noir.
+  // Le halo reste en haut à droite et suit le zoom : il s'écarte et grandit quand on s'approche, un peu moins
+  // vite que la sphère puisqu'il est derrière elle. Son centre ne sort jamais de l'écran.
+  function haloDisc({ width, height, shift, focal, unit, overview, distance }) {
+    const back = HALO_DEPTH * unit;
+    const sphere = (unit * focal * height * 0.5) / overview;
+    const zoom = (overview + back) / (distance + back);
+    return {
+      x: width * 0.5 + Math.min(HALO_X * sphere * zoom, width * 0.42),
+      y: height * (0.5 + 0.5 * shift) + Math.min(HALO_Y * sphere * zoom, height * 0.4),
+      radius: HALO_RADIUS * sphere * zoom
+    };
+  }
+  // Halo rouge et orange : un rond de lumière en haut à droite, comme un astre au loin derrière la sphère.
+  // Cœur orange, bord rouge fondu dans une lueur. Un grain très fin évite les bandes de couleur sur fond noir.
   const CORONA_VS = `
 attribute vec2 aXY;
 void main() { gl_Position = vec4(aXY, 0.0, 1.0); }`;
@@ -804,12 +820,10 @@ uniform vec2 uCenter;
 uniform float uRadius;
 uniform float uAmp;
 void main() {
-  vec2 p = (gl_FragCoord.xy - uCenter) / uRadius;
-  float d = length(p);
-  float side = 0.5 + 0.5 * dot(p / max(d, 0.001), vec2(0.6, 0.8));
-  float behind = 0.07 + 0.93 * exp(-pow(max(0.0, 1.0 - d) / 0.38, 2.0));
-  float glow = behind * exp(-pow(max(0.0, d - 1.0) / 0.62, 1.4)) * (0.75 + 0.25 * side);
-  vec3 tint = mix(vec3(0.843, 0.16, 0.05), vec3(1.0, 0.45, 0.07), side);
+  float d = length(gl_FragCoord.xy - uCenter) / uRadius;
+  float disc = 1.0 - smoothstep(0.62, 1.06, d);
+  float glow = disc * (0.55 + 0.45 * exp(-d * d * 3.0)) + 0.34 * (1.0 - disc) * exp(-pow(max(0.0, d - 0.8) / 0.62, 1.3));
+  vec3 tint = mix(vec3(1.0, 0.42, 0.09), vec3(0.86, 0.12, 0.05), smoothstep(0.0, 0.95, d));
   float grain = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5;
   float a = max(0.0, glow * uAmp + grain * 0.008 * step(0.004, uAmp));
   gl_FragColor = vec4(tint * a, a);
@@ -2345,14 +2359,21 @@ void main() {
       if (u.uFadeFar) gl.uniform1f(u.uFadeFar, (state.camDist || state.distance) + 1.6 * state.unit);
     }
 
-    // Le halo ne suit ni le zoom, ni les déplacements, ni la rotation : sa place et sa taille sont celles de
-    // la sphère en vue globale, et le graphe passe devant.
     function drawCorona() {
       gl.useProgram(coronaProg.p);
       const u = coronaProg.uniforms;
-      gl.uniform2f(u.uCenter, state.width * 0.5, state.height * (0.5 + 0.5 * (state.zoneShift || 0)));
-      gl.uniform1f(u.uRadius, (state.unit * state.proj[5] * state.height * 0.5) / (overviewDistance() * state.fit));
-      gl.uniform1f(u.uAmp, state.settings.halo * 0.52 * (state.theme.light ? 1.4 : 1));
+      const disc = haloDisc({
+        width: state.width,
+        height: state.height,
+        shift: state.zoneShift || 0,
+        focal: state.proj[5],
+        unit: state.unit,
+        overview: overviewDistance() * state.fit,
+        distance: state.camDist
+      });
+      gl.uniform2f(u.uCenter, disc.x, disc.y);
+      gl.uniform1f(u.uRadius, disc.radius);
+      gl.uniform1f(u.uAmp, Math.pow(state.settings.halo, 0.8) * 0.68 * (state.theme.light ? 1.4 : 1));
       bindAttribs(coronaProg, CORONA_LAYOUT, coronaBuf, null);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       disableAll(coronaProg);
@@ -2968,7 +2989,7 @@ void main() {
 }
 `;
 
-  return { revealDefault, revealValue, createNeuronGraph, buildGraphFromFiles, layoutGraph, groupColor, CSS, DEFAULT_SETTINGS, SETTINGS_SCHEMA, sanitizeSettings, _internals: { hashString, mulberry32, mat4Multiply, perspective, transform } };
+  return { revealDefault, revealValue, createNeuronGraph, buildGraphFromFiles, layoutGraph, groupColor, CSS, DEFAULT_SETTINGS, SETTINGS_SCHEMA, sanitizeSettings, _internals: { hashString, mulberry32, mat4Multiply, perspective, transform, haloDisc } };
 });
 
   return self.NeuronGraph;
