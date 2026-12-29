@@ -24,6 +24,9 @@ class Component {
   constructor() {
     this._events = [];
   }
+  registerInterval(id) {
+    id.unref();
+  }
   registerEvent(ref) {
     this._events.push(ref);
   }
@@ -162,9 +165,10 @@ test("chargement : vue, commande, bouton, écoute des changements", async () => 
   assert.ok(plugin.views[I.VIEW_TYPE]);
   assert.equal(plugin.commands[0].name, "Ouvrir le graphe du coffre");
   assert.equal(plugin.ribbons[0].title, "Graphe du coffre");
-  for (const ev of ["delete", "resolved"]) assert.equal(app.handlers[ev].length, 1, ev);
+  assert.equal(app.handlers.resolved.length, 1, "resolved");
+  assert.equal(app.handlers.delete.length, 2, "delete");
   // « rename » : mise à jour du graphe, plus suivi de la boîte de réception.
-  assert.equal(app.handlers.rename.length, 2, "rename");
+  assert.equal(app.handlers.rename.length, 3, "rename");
   // « create » : les mêmes, plus relecture de « Index du coffre.json » (0.14.0), comme « modify ».
   assert.equal(app.handlers.create.length, 3, "create");
   assert.equal(app.handlers.modify.length, 1, "modify");
@@ -814,6 +818,90 @@ test("boîte de réception : dossier par défaut des nouvelles notes", () => {
   app = configApp(["01 Projets"], { newFileLocation: "root" });
   assert.equal(I.applyInbox(app), false);
   assert.deepEqual(app.config, { newFileLocation: "root" });
+});
+
+test("notes arrivées à la racine : rangées dans la boîte de réception, une fois au repos", async () => {
+  const app = fakeApp([], {});
+  const root = { path: "/", children: [] };
+  const dirs = {};
+  for (const p of ["00 Inbox", "01 Projets", "inbox"]) root.children.push((dirs[p] = { path: p, children: [] }));
+  const parentOf = (p) => (p.includes("/") ? dirs[p.slice(0, p.lastIndexOf("/"))] : root);
+  const find = (p) => parentOf(p).children.find((f) => f.path === p) || null;
+  const add = (p, mtime = 0) => {
+    const file = Object.assign(new TFile(p), { stat: { mtime } });
+    parentOf(p).children.push(file);
+    return file;
+  };
+  const fire = (name, ...args) => (app.handlers[name] || []).forEach((cb) => cb(...args));
+  const move = (file, to) => {
+    const from = file.path;
+    parentOf(from).children.splice(parentOf(from).children.indexOf(file), 1);
+    Object.assign(file, new TFile(to));
+    parentOf(to).children.push(file);
+    fire("rename", file, from);
+  };
+  const open = new Set();
+  app.vault.getRoot = () => root;
+  app.vault.getAbstractFileByPath = find;
+  app.fileManager = { renameFile: async (file, to) => move(file, to) };
+  app.workspace.iterateAllLeaves = (cb) => open.forEach((file) => cb({ getViewState: () => ({ state: { file } }) }));
+  add("Ancienne.md");
+  add("Index du coffre.md");
+
+  const start = async () => {
+    const plugin = new Plugin_(app);
+    await plugin.onload();
+    return plugin;
+  };
+  let plugin = await start();
+  assert.deepEqual(app.__data.keptNotes, ["Ancienne.md"], "déjà là à l'installation : laissée en place");
+  plugin.onunload();
+
+  // Note arrivée pendant qu'Obsidian était fermé, note dans l'autre dossier « inbox », fichier d'un autre type.
+  const note = add("Test.md");
+  add("inbox/Test.md");
+  add("photo.png");
+  add("00 Inbox/Idée.md");
+  plugin = await start();
+  const t0 = Date.now() + 1000;
+  const rest = I.ARRIVAL_REST_MS;
+  await plugin.sweepArrivals(t0);
+  assert.ok(find("Test.md"), "pas avant le délai");
+  note.stat.mtime = 5;
+  open.add("inbox/Test.md");
+  await plugin.sweepArrivals(t0 + rest);
+  assert.ok(find("Test.md"), "modifiée entre-temps : le délai repart");
+  assert.ok(find("inbox/Test.md"), "ouverte ici : elle attend");
+  await plugin.sweepArrivals(t0 + 2 * rest);
+  assert.equal(find("Test.md"), null);
+  assert.ok(find("00 Inbox/Test.md"));
+  open.clear();
+  await plugin.sweepArrivals(t0 + 3 * rest);
+  assert.ok(find("00 Inbox/Test 2.md"), "nom déjà pris : numéroté, rien n'est écrasé");
+  assert.ok(find("Ancienne.md") && find("Index du coffre.md") && find("photo.png"));
+
+  // Déplacée à la main à la racine : elle y reste, même après un redémarrage.
+  move(find("00 Inbox/Idée.md"), "Idée.md");
+  assert.deepEqual(app.__data.keptNotes, ["Ancienne.md", "Idée.md"]);
+  plugin.onunload();
+  plugin = await start();
+  await plugin.sweepArrivals(t0 + 4 * rest);
+  await plugin.sweepArrivals(t0 + 6 * rest);
+  assert.ok(find("Idée.md"));
+  fire("delete", find("Idée.md"));
+  assert.deepEqual(app.__data.keptNotes, ["Ancienne.md"]);
+  plugin.onunload();
+
+  // Sur mobile, rien n'est déplacé ni relevé.
+  obsidian.Platform = { isMobile: true };
+  try {
+    delete app.__data.keptNotes;
+    const phone = new Plugin_(app);
+    phone.watchArrivals();
+    assert.equal(app.__data.keptNotes, undefined);
+  } finally {
+    delete obsidian.Platform;
+  }
 });
 
 test("Cmd+F : raccourci posé une seule fois, puis graphe et barre de recherche", async () => {

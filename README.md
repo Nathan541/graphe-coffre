@@ -4,7 +4,7 @@ Module Obsidian qui affiche le coffre en graphe 3D : filaments blancs, lumières
 
 ## Lecture du graphe
 
-- Les dossiers de premier niveau, même vides, sont répartis autour du centre sans se chevaucher.
+- Les dossiers de premier niveau qui contiennent au moins un fichier sont répartis autour du centre sans se chevaucher.
 - Chaque dossier de premier niveau a sa couleur et forme une gerbe, signalée par un grand numéro (« 01 ») et son titre en dessous. Le bloc grandit et rétrécit avec le zoom.
 - Palette unique pour le graphe, la légende et sa jauge : `#d7370f`, `#fff15a`, `#ef74db`, `#162afb`, `#63f1ff`, `#50f471` (d'après la série « Neurones » de Colorpong). La jauge est proportionnelle au nombre de fichiers de chaque dossier (nombre au survol). Un dossier de premier niveau sans aucun fichier n'apparaît ni dans la légende, ni dans le graphe.
 - Une sphère de poussière très fine entoure le graphe. L'intérieur reste dégagé, le reste de la poussière flotte à l'extérieur.
@@ -33,6 +33,7 @@ Module Obsidian qui affiche le coffre en graphe 3D : filaments blancs, lumières
 - Cmd+F, où que soit le clavier : même effet qu'Échap, puis le curseur se place dans la barre de recherche (module « Recherche Évazion », sinon la recherche d'Obsidian). Le module pose ce raccourci une seule fois, il se change ensuite dans Réglages, Raccourcis clavier (« Revenir au graphe et rechercher »). La recherche dans la note reste dans son menu « ••• ».
 - Supprimer, devant le graphe ou juste après un clic sur un fichier dans l'explorateur : le fichier va à la corbeille, sans confirmation. Dès qu'on clique ou qu'on écrit dans la note, la touche efface du texte comme d'habitude. Sans effet sur un dossier ou dans un champ de saisie.
 - Nouvelle note (Cmd+N, bouton d'Obsidian, iPhone) : créée dans le dossier « Inbox » (ou « Boîte de réception ») de la racine, avec ou sans numéro devant. Le module règle pour cela l'emplacement des nouvelles notes d'Obsidian, et le suit si le dossier change de nom. Un autre dossier choisi dans les réglages est respecté.
+- Note écrite sur un autre appareil et arrivée à la racine, ou dans un autre dossier de premier niveau appelé « inbox » : le module la déplace dans la boîte de réception, sur ordinateur, dès qu'elle n'est plus ni ouverte ni modifiée depuis deux minutes. Les notes déjà à la racine à l'installation, et celles qu'on y déplace à la main, y restent.
 - Clic droit sur un fichier ou un dossier de l'explorateur, « Révéler dans le graphique » (à côté de « Révéler dans le Finder ») : le graphe passe au premier plan, centré sur cet élément. Un élément archivé et masqué fait réapparaître les archives.
 - Menu « ••• » en haut d'une page, « Ouvrir dans le graphe » : le graphe passe au premier plan, centré sur cette page (sur ordinateur, la page s'affiche aussi dans le panneau à droite du graphe).
 - Toucher ou cliquer une note ou un fichier dans le graphe : la caméra se centre dessus et s'en approche, ses voisins ressortent, et la page s'affiche dans le panneau à droite du graphe (sur mobile, dans un nouvel onglet). Le bouton « Ouvrir » de la fiche fait de même.

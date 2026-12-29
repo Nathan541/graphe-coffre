@@ -13,6 +13,9 @@ const SEARCH_COMMAND = "graphe-coffre:rechercher";
 const INDEX_JSON = "Index du coffre.json";
 // Fichiers absents du graphe (ils restent dans l'explorateur) : l'index du coffre, dans ses deux formats.
 const EXCLUDED = new Set(["Index du coffre.md", INDEX_JSON]);
+// Notes arrivées d'un autre appareil : vérifiées toutes les trente secondes, rangées après deux minutes sans changement.
+const ARRIVAL_CHECK_MS = 30000;
+const ARRIVAL_REST_MS = 120000;
 
 // Archives (propriété « état » = « Archivé ») : le module « Index du coffre » 0.19.0 ou plus sait lesquelles
 // sont masquées. Sans lui, le graphe montre tout et n'a pas de bouton.
@@ -102,6 +105,26 @@ function applyInbox(app) {
   // Pièces jointes rangées dans la boîte de réception : même dossier, sinon Obsidian recréerait l'ancien.
   if (inboxRank(vault.getConfig("attachmentFolderPath")) >= 0) vault.setConfig("attachmentFolderPath", inbox.path);
   return true;
+}
+
+// Notes posées hors de la boîte de réception par un appareil qui ne connaît pas son nom : à la racine,
+// ou dans un autre dossier de premier niveau appelé « inbox ».
+function strayNotes(app) {
+  const inbox = findInbox(app);
+  if (!inbox) return [];
+  const root = app.vault.getRoot();
+  const others = root.children.filter((f) => isFolder(f) && f !== inbox && inboxRank(f.path) >= 0);
+  return [root, ...others]
+    .flatMap((folder) => folder.children || [])
+    .filter((f) => !isFolder(f) && f.extension === "md" && !EXCLUDED.has(f.path));
+}
+
+// Premier chemin libre dans le dossier : « Titre.md », puis « Titre 2.md ».
+function freePath(app, folder, file) {
+  for (let i = 1; ; i++) {
+    const path = `${folder.path}/${file.basename}${i > 1 ? ` ${i}` : ""}.${file.extension}`;
+    if (!app.vault.getAbstractFileByPath(path)) return path;
+  }
 }
 
 // Lit « Index du coffre.json » et renvoie Map(chemin du fichier → [chemins liés]) pour les notes et
@@ -385,6 +408,10 @@ class GrapheCoffrePlugin extends obsidian.Plugin {
     }
     this.settings = NeuronGraph.sanitizeSettings(saved);
     this.searchHotkey = !!(stored && stored.searchHotkey);
+    // Notes de la racine laissées en place (null tant que rien n'a été relevé), et notes arrivées, en attente.
+    this.keptNotes = stored && Array.isArray(stored.keptNotes) ? stored.keptNotes : null;
+    this.arrivals = new Map();
+    this.sweeping = false;
     this.registerView(VIEW_TYPE, (leaf) => new GraphView(leaf, this));
     this.registerView(PAGE_TYPE, (leaf) => new PageView(leaf, this));
     this.addRibbonIcon("orbit", "Graphe du coffre", () => this.activateView());
@@ -409,6 +436,7 @@ class GrapheCoffrePlugin extends obsidian.Plugin {
       };
       this.registerEvent(this.app.vault.on("create", onRootFolder));
       this.registerEvent(this.app.vault.on("rename", onRootFolder));
+      this.watchArrivals();
       this.claimSearchHotkey();
       const refresh = () => this.scheduleRefresh();
       this.registerEvent(this.app.vault.on("create", refresh));
@@ -951,9 +979,72 @@ class GrapheCoffrePlugin extends obsidian.Plugin {
     }, 600);
   }
 
+  // Sur ordinateur seulement : les notes arrivées à la racine rejoignent la boîte de réception.
+  watchArrivals() {
+    if (obsidian.Platform && obsidian.Platform.isMobile) return;
+    // Note déplacée ou renommée à la main dans Obsidian : elle reste où on l'a mise.
+    this.registerEvent(this.app.vault.on("rename", (file, oldPath) => {
+      if (!this.keptNotes) return;
+      const kept = this.keptNotes.filter((p) => p !== oldPath);
+      if (strayNotes(this.app).includes(file) && !this.arrivals.has(oldPath)) kept.push(file.path);
+      this.keepNotes(kept);
+    }));
+    this.registerEvent(this.app.vault.on("delete", (file) => {
+      if (this.keptNotes) this.keepNotes(this.keptNotes.filter((p) => p !== file.path));
+    }));
+    this.sweepArrivals();
+    this.registerInterval(window.setInterval(() => this.sweepArrivals(), ARRIVAL_CHECK_MS));
+  }
+
+  keepNotes(paths) {
+    if (this.keptNotes && paths.join("\n") === this.keptNotes.join("\n")) return;
+    this.keptNotes = paths;
+    this.persist();
+  }
+
+  // Une note n'est déplacée qu'une fois au repos : ni ouverte ici, ni modifiée depuis ARRIVAL_REST_MS.
+  async sweepArrivals(now = Date.now()) {
+    if (this.sweeping || !findInbox(this.app)) return;
+    const notes = strayNotes(this.app);
+    // Premier passage : les notes déjà là n'arrivent pas d'un autre appareil, elles ne bougent pas.
+    if (!this.keptNotes) return this.keepNotes(notes.map((f) => f.path));
+    this.sweeping = true;
+    try {
+      const waiting = new Map();
+      for (const file of notes) {
+        if (this.keptNotes.includes(file.path)) continue;
+        const known = this.arrivals.get(file.path);
+        const open = this.isOpen(file);
+        const since = known && known.mtime === file.stat.mtime && !open ? known.since : now;
+        if (now - since >= ARRIVAL_REST_MS) {
+          try {
+            await this.app.fileManager.renameFile(file, freePath(this.app, findInbox(this.app), file));
+            continue;
+          } catch (error) {
+            console.error("Graphe du coffre : note non rangée dans la boîte de réception", error);
+          }
+        }
+        waiting.set(file.path, { mtime: file.stat.mtime, since });
+      }
+      this.arrivals = waiting;
+    } finally {
+      this.sweeping = false;
+    }
+  }
+
+  isOpen(file) {
+    let open = false;
+    this.app.workspace.iterateAllLeaves((leaf) => {
+      const state = leaf.getViewState();
+      if (state && state.state && state.state.file === file.path) open = true;
+    });
+    return open;
+  }
+
   persist() {
     const data = { settings: this.settings, whiteLinks: true };
     if (this.searchHotkey) data.searchHotkey = true;
+    if (this.keptNotes) data.keptNotes = this.keptNotes;
     return this.saveData(data);
   }
 
@@ -994,4 +1085,4 @@ class GrapheCoffrePlugin extends obsidian.Plugin {
 
 module.exports = GrapheCoffrePlugin;
 module.exports.default = GrapheCoffrePlugin;
-module.exports.__internals = { VIEW_TYPE, PAGE_TYPE, applyInbox, collectVaultFiles, signature, googleUrlFromStub, GraphView, PageView, NeuronGraph };
+module.exports.__internals = { VIEW_TYPE, PAGE_TYPE, ARRIVAL_REST_MS, applyInbox, collectVaultFiles, signature, googleUrlFromStub, GraphView, PageView, NeuronGraph };
