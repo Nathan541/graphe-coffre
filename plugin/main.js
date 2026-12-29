@@ -215,7 +215,7 @@ const NeuronGraph = (function () {
   // Halo : place et rayon en vue globale (en rayons de la sphère), et recul derrière elle.
   const HALO_X = 0.88;
   const HALO_Y = 0.66;
-  const HALO_RADIUS = 0.42;
+  const HALO_RADIUS = 0.46;
   const HALO_DEPTH = 1.2;
   // Hiérarchie des noms : échelle typographique de ratio 1,25. Le titre sous le numéro d'un
   // dossier de premier niveau mesure NUM_TITLE_EM × la taille du numéro (16 px à la vue de
@@ -809,8 +809,29 @@ void main() {
       radius: HALO_RADIUS * sphere * zoom
     };
   }
-  // Halo rouge et orange : un rond de lumière en haut à droite, comme un astre au loin derrière la sphère.
-  // Cœur orange, bord rouge fondu dans une lueur. Un grain très fin évite les bandes de couleur sur fond noir.
+  // Halo rouge et orange : un rond de lumière, tourné vers le graphe.
+  // Le dégradé vient de « Static Radial Gradient » de Paper Shaders (https://shaders.paper.design),
+  // Copyright 2026 Paper, licence Apache 2.0 (voir third-party/paper-shaders). Modifications : portage en
+  // WebGL 1, déformation et voile de grain retirés, grain fixe à l'écran, lueur ajoutée autour du rond.
+  const HALO_LOOK = {
+    // Du bord vers le cœur. L'alpha nul du bord fond le rond dans le fond de l'écran.
+    colors: ["#2a0704", "#6e1207", "#cf310d", "#ff6d22", "#ffc794"],
+    // Le cœur est décalé vers le bas à gauche, du côté du graphe (en rayons du rond).
+    focal: [-0.4, -0.32],
+    falloff: 0.24,
+    mixing: 1,
+    grain: 0.35
+  };
+  // Un halo faible, presque transparent, virerait au brun et au gris : ses tons sont plus saturés et son
+  // bord plus léger, le cœur reste ainsi lumineux.
+  function haloColors(strength) {
+    const gamma = 1.75 - 0.75 * strength;
+    const alphas = [0, 0.5, 0.78, 0.92, 1];
+    return new Float32Array(HALO_LOOK.colors.flatMap((hex, i) => [
+      ...hexToRgb(hex).map((v) => Math.pow(v, gamma)),
+      alphas[i] + (i ? (1 - alphas[i]) * strength : 0)
+    ]));
+  }
   const CORONA_VS = `
 attribute vec2 aXY;
 void main() { gl_Position = vec4(aXY, 0.0, 1.0); }`;
@@ -819,16 +840,50 @@ precision highp float;
 uniform vec2 uCenter;
 uniform float uRadius;
 uniform float uAmp;
+uniform vec4 uColors[5];
+uniform vec2 uFocal;
+uniform float uFalloff;
+uniform float uMixing;
+uniform float uGrain;
+float hash21(vec2 p) {
+  p = fract(p * vec2(0.3183099, 0.3678794)) + 0.1;
+  p += dot(p, p + 19.19);
+  return fract(p.x * p.y);
+}
+float blendCurve(float m, float width, float aa, float quad) {
+  float t = clamp((m - (0.5 - width - aa)) / (2.0 * width + 2.0 * aa), 0.0, 1.0);
+  float p = 2.0 - quad;
+  float c = t < 0.5 ? 0.5 * pow(2.0 * t, p) : 1.0 - 0.5 * pow(2.0 * (1.0 - t), p);
+  return mix(c, c * c, 0.5 * quad);
+}
 void main() {
-  float d = length(gl_FragCoord.xy - uCenter) / uRadius;
-  float disc = 1.0 - smoothstep(0.62, 1.06, d);
-  float glow = disc * (0.55 + 0.45 * exp(-d * d * 3.0)) + 0.34 * (1.0 - disc) * exp(-pow(max(0.0, d - 0.8) / 0.62, 1.3));
-  vec3 tint = mix(vec3(1.0, 0.42, 0.09), vec3(0.86, 0.12, 0.05), smoothstep(0.0, 0.95, d));
-  float grain = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5;
-  float a = max(0.0, glow * uAmp + grain * 0.008 * step(0.004, uAmp));
-  gl_FragColor = vec4(tint * a, a);
+  vec2 uv = (gl_FragCoord.xy - uCenter) / uRadius;
+  // Distance au foyer, rapportée au bord du rond dans la même direction : 0 au cœur, 1 au bord.
+  vec2 f = uv - uFocal;
+  float a = max(dot(f, f), 0.00001);
+  float b = 2.0 * dot(f, uFocal);
+  float c = dot(uFocal, uFocal) - 1.0;
+  float t = (-b + sqrt(max(0.0, b * b - 4.0 * a * c))) / (2.0 * a);
+  float shape = clamp(1.0 / max(t, 0.0001), 0.0, 1.0);
+  shape = 1.0 - pow(shape, mix(mix(1.0, 15.0, uFalloff * uFalloff), 1.0, shape));
+  float grain = hash21(gl_FragCoord.xy) - 0.5;
+  float mixer = shape * 5.0 + 0.4 * uGrain * grain;
+  float quad = clamp((uMixing - 0.5) * 2.0, 0.0, 1.0);
+  float edge = clamp(uMixing, 0.0, 0.5);
+  float aa = 5.0 / uRadius;
+  vec4 color = vec4(uColors[0].rgb * uColors[0].a, uColors[0].a);
+  float disc = 0.0;
+  for (int i = 0; i < 5; i++) {
+    float m = blendCurve(clamp(mixer - float(i), 0.0, 1.0), edge, aa, quad);
+    if (i == 0) disc = m;
+    color = mix(color, vec4(uColors[i].rgb * uColors[i].a, uColors[i].a), m);
+  }
+  color *= disc;
+  // Lueur qui se perd autour du rond.
+  float glow = 0.3 * exp(-pow(max(0.0, length(uv) - 0.5) / 0.66, 1.4));
+  color += (1.0 - color.a) * vec4(uColors[2].rgb, 1.0) * max(0.0, glow + grain * 0.016);
+  gl_FragColor = color * uAmp;
 }`;
-
   // Lumières des rétroliens : chaque point suit la courbe de sa liaison, avec la même ondulation.
   // aRun = [départ dans le cycle, vitesse, retard sur la tête, rang dans la traînée (1 = tête, 0 = fin)].
   const LIGHT_VS = `
@@ -2373,7 +2428,13 @@ void main() {
       });
       gl.uniform2f(u.uCenter, disc.x, disc.y);
       gl.uniform1f(u.uRadius, disc.radius);
-      gl.uniform1f(u.uAmp, Math.pow(state.settings.halo, 0.8) * 0.68 * (state.theme.light ? 1.4 : 1));
+      const strength = Math.min(1, Math.pow(state.settings.halo, 0.55));
+      gl.uniform4fv(u["uColors[0]"], haloColors(strength));
+      gl.uniform2f(u.uFocal, HALO_LOOK.focal[0], HALO_LOOK.focal[1]);
+      gl.uniform1f(u.uFalloff, HALO_LOOK.falloff);
+      gl.uniform1f(u.uMixing, HALO_LOOK.mixing);
+      gl.uniform1f(u.uGrain, HALO_LOOK.grain);
+      gl.uniform1f(u.uAmp, strength);
       bindAttribs(coronaProg, CORONA_LAYOUT, coronaBuf, null);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       disableAll(coronaProg);
