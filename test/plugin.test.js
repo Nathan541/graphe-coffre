@@ -1053,17 +1053,24 @@ test("Supprimer : fichier cliqué dans l'explorateur, tant que rien n'est cliqu�
   }
 });
 
-test("halo : un rond en haut à droite, qui grandit avec le zoom sans quitter l'écran", () => {
-  const { haloDisc } = I.NeuronGraph._internals;
+test("halos : grandissent avec le zoom sans quitter l'écran, le cœur tourné vers le graphe", () => {
+  const { haloDisc, HALOS } = I.NeuronGraph._internals;
+  const schema = I.NeuronGraph.SETTINGS_SCHEMA.flatMap((section) => section.items);
+  assert.equal(schema.find((item) => item.key === "haloCount").max, HALOS.length);
+  assert.ok(HALOS[0].x > 0 && HALOS[0].y > 0);
   for (const [width, height] of [[1400, 880], [390, 780]]) {
     const fit = width < height ? 1.93 : 1;
-    const at = (distance) => haloDisc({ width, height, shift: 0, focal: 2.365, unit: 1, overview: 2.94 * fit, distance: distance * fit });
-    const discs = [6, 4, 2.94, 2, 1, 0.3].map(at);
-    discs.forEach((disc, i) => {
-      // Origine en bas à gauche : à droite et au-dessus du centre, dans l'écran.
-      assert.ok(disc.x > width / 2 && disc.x < width, `x ${disc.x}`);
-      assert.ok(disc.y > height / 2 && disc.y < height, `y ${disc.y}`);
-      if (i) assert.ok(disc.radius > discs[i - 1].radius);
-    });
+    for (const halo of HALOS) {
+      let previous = 0;
+      for (const distance of [6, 4, 2.94, 2, 1, 0.3]) {
+        const disc = haloDisc(halo, { width, height, shift: 0, focal: 2.365, unit: 1, overview: 2.94 * fit, distance: distance * fit, size: 1 });
+        assert.ok(disc.x > 0 && disc.x < width && disc.y > 0 && disc.y < height);
+        assert.equal(Math.sign(disc.x - width / 2), Math.sign(halo.x));
+        assert.equal(Math.sign(disc.y - height / 2), Math.sign(halo.y));
+        assert.equal(Math.sign(disc.focal[0]), -Math.sign(halo.x));
+        assert.ok(disc.radius > previous);
+        previous = disc.radius;
+      }
+    }
   }
 });

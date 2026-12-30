@@ -111,8 +111,10 @@ const NeuronGraph = (function () {
     // parent (sous-dossiers 3 fois plus loin à 100 %, fichiers 2 fois).
     hierarchy: 0.3,
     rotation: 0.1,
-    // Léger halo rouge et orange, un rond de lumière en haut à droite.
+    // Halos rouges et orange : petits ronds de lumière au loin, derrière la sphère.
     halo: 0.5,
+    haloCount: 4,
+    haloSize: 1,
     dust: 1,
     sphere: true,
     sphereGap: 0.6,
@@ -162,7 +164,9 @@ const NeuronGraph = (function () {
     {
       section: "Univers",
       items: [
-        { key: "halo", label: "Halo rouge et orange", type: "slider", min: 0, max: 1, step: 0.05 },
+        { key: "halo", label: "Intensité des halos", type: "slider", min: 0, max: 1, step: 0.05 },
+        { key: "haloCount", label: "Nombre de halos", type: "slider", min: 1, max: 6, step: 1 },
+        { key: "haloSize", label: "Taille des halos", type: "slider", min: 0.4, max: 3, step: 0.1 },
         { key: "dust", label: "Poussière", type: "slider", min: 0, max: 1, step: 0.05 },
         { key: "sphere", label: "Sphère de poussière", type: "toggle" },
         { key: "sphereGap", label: "Distance de la sphère", type: "slider", min: 0.02, max: 1.5, step: 0.02 },
@@ -212,11 +216,16 @@ const NeuronGraph = (function () {
   const MIN_DISTANCE = 0.3;
   // Vue globale (au départ et avec Échap) : recul par rapport à la distance où le graphe remplit la vue.
   const OVERVIEW = 1.25;
-  // Halo : place et rayon en vue globale (en rayons de la sphère), et recul derrière elle.
-  const HALO_X = 0.88;
-  const HALO_Y = 0.66;
-  const HALO_RADIUS = 0.46;
-  const HALO_DEPTH = 1.2;
+  // Halos, du plus présent au plus discret : place et rayon en vue globale (en rayons de la sphère),
+  // force, et recul derrière la sphère (plus il est loin, moins il bouge et grandit avec le zoom).
+  const HALOS = [
+    { x: 1.14, y: 0.72, radius: 0.17, strength: 1, depth: 2.4 },
+    { x: -1.2, y: 0.42, radius: 0.075, strength: 0.75, depth: 3.4 },
+    { x: 1.3, y: -0.62, radius: 0.05, strength: 0.7, depth: 4 },
+    { x: -0.72, y: -0.98, radius: 0.095, strength: 0.6, depth: 3 },
+    { x: -0.55, y: 1.02, radius: 0.04, strength: 0.65, depth: 4.4 },
+    { x: 0.5, y: -1.08, radius: 0.03, strength: 0.6, depth: 5 }
+  ];
   // Hiérarchie des noms : échelle typographique de ratio 1,25. Le titre sous le numéro d'un
   // dossier de premier niveau mesure NUM_TITLE_EM × la taille du numéro (16 px à la vue de
   // départ) ; chaque niveau plus bas est 1,25 fois plus petit, et un fichier est encore un cran
@@ -786,27 +795,28 @@ void main() {
   gl_FragColor = vec4(vColor.rgb * a, a);
 }`;
 
-  // Le halo reste en haut à droite et suit le zoom : il s'écarte et grandit quand on s'approche, un peu moins
-  // vite que la sphère puisqu'il est derrière elle. Son centre ne sort jamais de l'écran.
-  function haloDisc({ width, height, shift, focal, unit, overview, distance }) {
-    const back = HALO_DEPTH * unit;
+  // Un halo suit le zoom : il s'écarte et grandit quand on s'approche, moins vite que la sphère puisqu'il est
+  // derrière elle. Son centre ne sort jamais de l'écran, et son cœur clair est tourné vers le graphe.
+  function haloDisc(halo, { width, height, shift, focal, unit, overview, distance, size }) {
+    const back = halo.depth * unit;
     const sphere = (unit * focal * height * 0.5) / overview;
     const zoom = (overview + back) / (distance + back);
+    const clamp = (v, max) => Math.max(-max, Math.min(max, v * sphere * zoom));
+    const reach = Math.hypot(halo.x, halo.y);
     return {
-      x: width * 0.5 + Math.min(HALO_X * sphere * zoom, width * 0.42),
-      y: height * (0.5 + 0.5 * shift) + Math.min(HALO_Y * sphere * zoom, height * 0.4),
-      radius: HALO_RADIUS * sphere * zoom
+      x: width * 0.5 + clamp(halo.x, width * 0.46),
+      y: height * (0.5 + 0.5 * shift) + clamp(halo.y, height * 0.44),
+      radius: halo.radius * size * sphere * zoom,
+      focal: [(-0.5 * halo.x) / reach, (-0.5 * halo.y) / reach]
     };
   }
-  // Halo rouge et orange : un rond de lumière, tourné vers le graphe.
+  // Apparence d'un halo rouge et orange.
   // Le dégradé vient de « Static Radial Gradient » de Paper Shaders (https://shaders.paper.design),
   // Copyright 2026 Paper, licence Apache 2.0 (voir third-party/paper-shaders). Modifications : portage en
   // WebGL 1, déformation et voile de grain retirés, grain fixe à l'écran, lueur ajoutée autour du rond.
   const HALO_LOOK = {
     // Du bord vers le cœur. L'alpha nul du bord fond le rond dans le fond de l'écran.
-    colors: ["#2a0704", "#6e1207", "#cf310d", "#ff6d22", "#ffc794"],
-    // Le cœur est décalé vers le bas à gauche, du côté du graphe (en rayons du rond).
-    focal: [-0.4, -0.32],
+    colors: ["#1f0b08", "#4f1c13", "#9e4128", "#d57a50", "#f0c4a4"],
     falloff: 0.24,
     mixing: 1,
     grain: 0.35
@@ -814,7 +824,7 @@ void main() {
   // Un halo faible, presque transparent, virerait au brun et au gris : ses tons sont plus saturés et son
   // bord plus léger, le cœur reste ainsi lumineux.
   function haloColors(strength) {
-    const gamma = 1.75 - 0.75 * strength;
+    const gamma = 1.35 - 0.35 * strength;
     const alphas = [0, 0.5, 0.78, 0.92, 1];
     return new Float32Array(HALO_LOOK.colors.flatMap((hex, i) => [
       ...hexToRgb(hex).map((v) => Math.pow(v, gamma)),
@@ -870,7 +880,7 @@ void main() {
   color *= disc;
   // Lueur qui se perd autour du rond.
   float glow = 0.3 * exp(-pow(max(0.0, length(uv) - 0.5) / 0.66, 1.4));
-  color += (1.0 - color.a) * vec4(uColors[2].rgb, 1.0) * max(0.0, glow + grain * 0.016);
+  color += (1.0 - color.a) * vec4(uColors[2].rgb, 1.0) * max(0.0, glow + grain * 0.016 * smoothstep(0.0, 0.04, glow));
   gl_FragColor = color * uAmp;
 }`;
   // Lumières des rétroliens : chaque point suit la courbe de sa liaison, avec la même ondulation.
@@ -1947,7 +1957,7 @@ void main() {
               out.htmlFor = id;
               // La valeur est annoncée par le curseur lui-même (aria-valuetext) : pas de doublon.
               out.setAttribute("aria-hidden", "true");
-              const fmt = (v) => (item.key === "sphereGap" ? `+${Math.round(v * 100)} %` : item.max > 1 ? `×${Number(v).toFixed(1).replace(".", ",")}` : `${Math.round(v * 100)} %`);
+              const fmt = (v) => (item.step === 1 ? String(v) : item.key === "sphereGap" ? `+${Math.round(v * 100)} %` : item.max > 1 ? `×${Number(v).toFixed(1).replace(".", ",")}` : `${Math.round(v * 100)} %`);
               const input = doc.createElement("input");
               input.type = "range";
               input.id = id;
@@ -2402,29 +2412,39 @@ void main() {
       if (u.uFadeFar) gl.uniform1f(u.uFadeFar, (state.camDist || state.distance) + 1.6 * state.unit);
     }
 
-    function drawCorona() {
+    function drawHalos() {
+      const { halo, haloCount, haloSize } = state.settings;
       gl.useProgram(coronaProg.p);
       const u = coronaProg.uniforms;
-      const disc = haloDisc({
+      bindAttribs(coronaProg, CORONA_LAYOUT, coronaBuf, null);
+      gl.uniform1f(u.uFalloff, HALO_LOOK.falloff);
+      gl.uniform1f(u.uMixing, HALO_LOOK.mixing);
+      gl.uniform1f(u.uGrain, HALO_LOOK.grain);
+      const view = {
         width: state.width,
         height: state.height,
         shift: state.zoneShift || 0,
         focal: state.proj[5],
         unit: state.unit,
         overview: overviewDistance() * state.fit,
-        distance: state.camDist
-      });
-      gl.uniform2f(u.uCenter, disc.x, disc.y);
-      gl.uniform1f(u.uRadius, disc.radius);
-      const strength = Math.min(1, Math.pow(state.settings.halo, 0.55));
-      gl.uniform4fv(u["uColors[0]"], haloColors(strength));
-      gl.uniform2f(u.uFocal, HALO_LOOK.focal[0], HALO_LOOK.focal[1]);
-      gl.uniform1f(u.uFalloff, HALO_LOOK.falloff);
-      gl.uniform1f(u.uMixing, HALO_LOOK.mixing);
-      gl.uniform1f(u.uGrain, HALO_LOOK.grain);
-      gl.uniform1f(u.uAmp, strength);
-      bindAttribs(coronaProg, CORONA_LAYOUT, coronaBuf, null);
-      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+        distance: state.camDist,
+        size: haloSize
+      };
+      gl.enable(gl.SCISSOR_TEST);
+      for (const item of HALOS.slice(0, haloCount)) {
+        const disc = haloDisc(item, view);
+        const strength = Math.min(1, Math.pow(halo, 0.6)) * item.strength;
+        // Seule la zone du halo et de sa lueur est dessinée.
+        const reach = Math.ceil(disc.radius * 2.8);
+        gl.scissor(Math.floor(disc.x - reach), Math.floor(disc.y - reach), 2 * reach, 2 * reach);
+        gl.uniform2f(u.uCenter, disc.x, disc.y);
+        gl.uniform1f(u.uRadius, disc.radius);
+        gl.uniform4fv(u["uColors[0]"], haloColors(strength));
+        gl.uniform2f(u.uFocal, disc.focal[0], disc.focal[1]);
+        gl.uniform1f(u.uAmp, strength);
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      }
+      gl.disable(gl.SCISSOR_TEST);
       disableAll(coronaProg);
     }
     function drawLinks() {
@@ -2591,7 +2611,7 @@ void main() {
       gl.enable(gl.BLEND);
       gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
 
-      if (state.settings.halo > 0) drawCorona();
+      if (state.settings.halo > 0) drawHalos();
 
       // Étoiles.
       gl.useProgram(pointProg.p);
@@ -3032,7 +3052,7 @@ void main() {
 }
 `;
 
-  return { revealDefault, revealValue, createNeuronGraph, buildGraphFromFiles, layoutGraph, groupColor, CSS, DEFAULT_SETTINGS, SETTINGS_SCHEMA, sanitizeSettings, _internals: { hashString, mulberry32, mat4Multiply, perspective, transform, haloDisc } };
+  return { revealDefault, revealValue, createNeuronGraph, buildGraphFromFiles, layoutGraph, groupColor, CSS, DEFAULT_SETTINGS, SETTINGS_SCHEMA, sanitizeSettings, _internals: { hashString, mulberry32, mat4Multiply, perspective, transform, haloDisc, HALOS } };
 });
 
   return self.NeuronGraph;
