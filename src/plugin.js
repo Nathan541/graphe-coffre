@@ -376,7 +376,7 @@ class PageView extends obsidian.FileView {
       const google = isFolder(f) ? null : GOOGLE[extensionOf(f)];
       obsidian.setIcon(icon, isFolder(f) ? "folder" : google ? google.icon : IMAGES.has(extensionOf(f)) ? "image" : f.extension === "md" ? "file-text" : "file");
       row.createSpan({ text: name(f) });
-      row.addEventListener("click", () => (isFolder(f) ? this.plugin.showFolder(f.path) : this.plugin.showFile(f.path)));
+      row.addEventListener("click", () => (isFolder(f) ? this.plugin.openFolderPage(f.path) : this.plugin.showFile(f.path)));
     }
     const masked = all.length - shown.length;
     if (!shown.length || masked) {
@@ -423,6 +423,8 @@ class GrapheCoffrePlugin extends obsidian.Plugin {
     // Clic droit dans l'explorateur : l'entrée se range dans le groupe « system », avec « Révéler dans le Finder ».
     this.registerEvent(this.app.workspace.on("file-menu", (menu, target, source) => {
       if (source !== "file-explorer-context-menu") return;
+      const isMobile = obsidian.Platform && obsidian.Platform.isMobile;
+      if (isFolder(target) && !isMobile) menu.addItem((item) => item.setSection("open").setTitle("Ouvrir la page du dossier").setIcon("panel-top-open").onClick(() => this.openFolderPage(target.path)));
       menu.addItem((item) => item.setSection("system").setTitle("Révéler dans le graphique").setIcon("orbit").onClick(() => this.revealInGraph(target)));
     }));
     this.app.workspace.onLayoutReady(() => {
@@ -475,8 +477,8 @@ class GrapheCoffrePlugin extends obsidian.Plugin {
   }
 
   // Explorateur de fichiers :
-  // - clic sur un fichier ou un dossier : le graphe se centre dessus et sa page s'ouvre en plein écran,
-  //   par-dessus le graphe ;
+  // - clic sur un fichier : le graphe se centre dessus et sa page s'ouvre en plein écran, par-dessus le graphe ;
+  // - clic sur un dossier : le graphe passe au premier plan, centré sur lui, sans ouvrir de page ;
   // - clic dans le vide de l'explorateur, hors de tout dossier ou fichier : vue d'ensemble du coffre.
   // La flèche qui déplie ou replie un dossier garde son seul rôle.
   onExplorerClick(ev) {
@@ -490,7 +492,7 @@ class GrapheCoffrePlugin extends obsidian.Plugin {
     if (title && path && path !== "/") {
       // Renommage, sélection de plusieurs éléments (Cmd, Maj, module « Sélection multiple ») : rien ne s'ouvre.
       if (target.closest("input, textarea, [contenteditable='true'], .ms-mode") || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
-      return this.showFolder(path);
+      return this.pickFolder(path);
     }
     // Clic simple sur un fichier (ordinateur) : la page s'ouvre par-dessus le graphe, centré sur elle.
     if (target.closest(".nav-file-title")) {
@@ -539,6 +541,18 @@ class GrapheCoffrePlugin extends obsidian.Plugin {
   async pickFile(path) {
     const press = this.pressed;
     await this.showFile(path);
+    await this.keepInExplorer(path, press);
+  }
+
+  // Dossier cliqué dans l'explorateur : même chose, avec le graphe centré sur lui à la place d'une page.
+  async pickFolder(path) {
+    const press = this.pressed;
+    await this.showFolder(path);
+    if (!(obsidian.Platform && obsidian.Platform.isMobile)) await this.keepInExplorer(path, press);
+  }
+
+  // Le clavier revient sur l'élément cliqué dans l'explorateur, sauf si autre chose a été cliqué entre-temps.
+  async keepInExplorer(path, press) {
     const typing = document.activeElement;
     if (typing && typing.blur) typing.blur();
     // Obsidian annonce la page ouverte juste après : les autres panneaux (propriétés, plan) la suivent d'abord.
@@ -581,7 +595,8 @@ class GrapheCoffrePlugin extends obsidian.Plugin {
     this.syncChrome();
   }
 
-  // Clic droit de l'explorateur : le graphe seul, au premier plan, centré sur le fichier ou le dossier.
+  // Clic sur un dossier de l'explorateur, ou « Révéler dans le graphique » : le graphe seul, au premier plan,
+  // centré sur l'élément.
   async revealInGraph(target) {
     const archives = archivesApi(this.app);
     if (archives && archives.estMasque(target.path)) archives.afficher(true);
@@ -744,18 +759,24 @@ class GrapheCoffrePlugin extends obsidian.Plugin {
     if (typing && typing.blur && el && el.contains && el.contains(typing)) typing.blur();
   }
 
-  // Dossier choisi dans l'explorateur : le graphe se centre dessus, sa page s'ouvre par-dessus. Chemin
-  // vide : vue d'ensemble. Sur mobile, le graphe passe au premier plan, sans page.
+  // Page d'un dossier (clic droit de l'explorateur, dossier d'une autre page de dossier) : par-dessus le graphe,
+  // qui se centre derrière elle sur ce dossier.
+  async openFolderPage(path) {
+    const isMobile = obsidian.Platform && obsidian.Platform.isMobile;
+    const folder = this.app.vault.getAbstractFileByPath(path);
+    if (isMobile || !isFolder(folder)) return this.showFolder(path);
+    const view = await this.graphView();
+    if (view) view.graph.focusFolder(path, true);
+    await this.openOver(folder, view && view.leaf);
+    this.showProperties(path);
+  }
+
+  // Dossier choisi dans l'explorateur ou par un autre module (« Recherche Évazion ») : le graphe passe au premier
+  // plan, centré sur lui, sans page. Chemin vide : vue d'ensemble.
   async showFolder(path) {
     const isMobile = obsidian.Platform && obsidian.Platform.isMobile;
     const folder = path ? this.app.vault.getAbstractFileByPath(path) : null;
-    if (path && !isMobile && isFolder(folder)) {
-      const view = await this.graphView();
-      if (view) view.graph.focusFolder(path, true);
-      await this.openOver(folder, view && view.leaf);
-      this.showProperties(path);
-      return;
-    }
+    if (path && !isMobile && isFolder(folder)) return this.revealInGraph(folder);
     const visible = this.visibleGraphViews();
     if (visible.length > 0) {
       for (const view of visible) view.graph.focusFolder(path, true);

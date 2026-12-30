@@ -318,7 +318,7 @@ test("menu de l'onglet : actions du graphe", () => {
   assert.deepEqual(again, ["Passer en 3D", "Animer", "Réglages du graphe"]);
 });
 
-test("explorateur : dossier → focus et page par-dessus, vide → vue d'ensemble, graphe ramené si caché", async () => {
+test("explorateur : dossier → graphe au premier plan centré dessus, sans page, vide → vue d'ensemble, graphe ramené si caché", async () => {
   globalThis.document = globalThis.document || {};
   const app = fakeApp(["P/A/x.md"], {});
   const folder = { path: "P/A", name: "A", children: [] };
@@ -332,7 +332,10 @@ test("explorateur : dossier → focus et page par-dessus, vide → vue d'ensembl
   plugin.openOver = async (target) => over.push(target.path);
   const view = new I.GraphView({ app }, plugin);
   const calls = [];
-  view.graph = { focusFolder: (p, force) => calls.push([p, !!force]) };
+  let key = null;
+  view.graph = { focusFolder: (p, force) => { calls.push([p, !!force]); key = p ? `dir:${p}` : null; }, getFocusKey: () => key };
+  const kept = [];
+  plugin.keepInExplorer = async (p) => kept.push(p);
   view.contentEl = { clientWidth: 0, clientHeight: 0 };
   app.workspace.getLeavesOfType = () => [{ view }];
   let revealed = 0;
@@ -362,11 +365,16 @@ test("explorateur : dossier → focus et page par-dessus, vide → vue d'ensembl
   await plugin.onExplorerClick(click([inExplorer, ".ms-mode"], "P/A"));
   await plugin.onExplorerClick({ ...click([inExplorer], "P/A"), metaKey: true });
   await plugin.onExplorerClick(click([], "P/A"));
-  assert.equal(revealed, 1);
+  assert.equal(revealed, 2, "graphe au premier plan pour le dossier, déjà visible pour le vide");
   assert.deepEqual(calls, [["", true], ["P/A", true], ["", true]]);
-  assert.deepEqual(over, ["P/A"], "page du dossier ouverte une fois");
+  assert.deepEqual(over, [], "aucune page ouverte");
+  assert.deepEqual(kept, ["P/A"], "le clavier reste sur le dossier dans l'explorateur");
   assert.deepEqual(shownProps, ["P/A"], "propriétés du dossier dans le panneau de droite");
   assert.equal(plugin._dom[0].type, "click");
+  // La page du dossier reste disponible, par le clic droit.
+  await plugin.openFolderPage("P/A");
+  assert.deepEqual(over, ["P/A"]);
+  assert.deepEqual(calls[calls.length - 1], ["P/A", true]);
   plugin.onunload();
 });
 
@@ -729,6 +737,7 @@ test("clic droit de l'explorateur : « Révéler dans le graphique », fichier, 
   assert.deepEqual(menuFor(folder, "more-options"), [], "rien de neuf dans les autres menus");
   const [entry, ...rest] = menuFor(get("P/a.md"), "file-explorer-context-menu");
   assert.deepEqual([entry.section, entry.title, rest.length], ["system", "Révéler dans le graphique", 0]);
+  assert.deepEqual(menuFor(folder, "file-explorer-context-menu").map((i) => i.title), ["Ouvrir la page du dossier", "Révéler dans le graphique"]);
   await entry.click();
   await plugin.revealInGraph(folder);
   assert.deepEqual(calls, ["graphe", "fichier P/a.md", "propriétés P/a.md", "graphe", "dossier P true", "propriétés P"], "graphe seul, sans page");
