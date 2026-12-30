@@ -34,7 +34,6 @@
 .ng-legend.ng-focusing .ng-legend-row { opacity: 0.45; }
 .ng-legend.ng-focusing .ng-legend-row.ng-on { opacity: 1; color: var(--text-normal, #dadada); font-weight: 600; background: var(--background-modifier-hover, rgba(255,255,255,0.07)); }
 .ng-legend-row i { flex: none; width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
-.ng-dark .ng-legend-row i { box-shadow: 0 0 8px currentColor; }
 .ng-legend-row span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ng-controls, .ng-card, .ng-panel { background: var(--ng-surface); border: 1px solid var(--ng-line); -webkit-backdrop-filter: blur(18px) saturate(1.2); backdrop-filter: blur(18px) saturate(1.2); }
 /* Une seule barre pour les actions de la vue. */
@@ -91,7 +90,7 @@
 .ng-panel-group { margin: 0; padding: 0; border: 0; }
 .ng-root .ng-panel-section { margin: 10px 0 2px; font-size: 11px; font-weight: 600; line-height: 16px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-muted, #a3a3a3); }
 /* Une ligne par réglage : libellé | contrôle | valeur, tous centrés verticalement. */
-.ng-row { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(80px, 1fr) 40px; align-items: center; column-gap: 10px; min-height: 30px; font-size: 13px; line-height: 16px; color: var(--text-normal, #dadada); }
+.ng-row { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(80px, 1fr) 40px; align-items: center; column-gap: 10px; min-height: 30px; font-size: 13px; line-height: 16px; color: var(--text-normal, #dadada); }
 .ng-row-name { cursor: pointer; overflow-wrap: anywhere; }
 .ng-row-value { justify-self: end; font-size: 12px; line-height: 16px; color: var(--text-muted, #a3a3a3); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .ng-row-select select { grid-column: 2 / 4; justify-self: stretch; }

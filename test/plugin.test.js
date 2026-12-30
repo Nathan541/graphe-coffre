@@ -1074,3 +1074,14 @@ test("halos : grandissent avec le zoom sans quitter l'écran, le cœur tourné v
     }
   }
 });
+
+test("poussières : intensité réglable à part de la quantité, halos éteints par défaut", () => {
+  const { SETTINGS_SCHEMA, DEFAULT_SETTINGS, sanitizeSettings } = I.NeuronGraph;
+  const item = SETTINGS_SCHEMA.flatMap((section) => section.items).find((x) => x.key === "dustLight");
+  assert.deepEqual([item.min, item.max, DEFAULT_SETTINGS.dustLight, DEFAULT_SETTINGS.halo], [0, 4, 1, 0]);
+  assert.equal(SETTINGS_SCHEMA.flatMap((section) => section.items).find((x) => x.key === "dust").max, 4);
+  // Des réglages enregistrés avant la 0.25.0 gardent leur quantité et l'intensité d'origine.
+  const old = sanitizeSettings({ dust: 0.4, halo: 0.15 });
+  assert.deepEqual([old.dust, old.dustLight, old.halo], [0.4, 1, 0.15]);
+  assert.equal(sanitizeSettings({ dustLight: 9 }).dustLight, 4);
+});

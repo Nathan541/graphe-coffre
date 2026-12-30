@@ -108,10 +108,13 @@
     hierarchy: 0.3,
     rotation: 0.1,
     // Halos rouges et orange : petits ronds de lumière au loin, derrière la sphère.
-    halo: 0.5,
+    // Éteints par défaut depuis le 30 décembre 2026.
+    halo: 0,
     haloCount: 4,
     haloSize: 1,
+    // Quantité de grains, puis leur intensité lumineuse (1 = intensité d'origine).
     dust: 1,
+    dustLight: 1,
     sphere: true,
     sphereGap: 0.6,
     labels: "dossiers",
@@ -163,7 +166,8 @@
         { key: "halo", label: "Intensité des halos", type: "slider", min: 0, max: 1, step: 0.05 },
         { key: "haloCount", label: "Nombre de halos", type: "slider", min: 1, max: 6, step: 1 },
         { key: "haloSize", label: "Taille des halos", type: "slider", min: 0.4, max: 3, step: 0.1 },
-        { key: "dust", label: "Poussière", type: "slider", min: 0, max: 1, step: 0.05 },
+        { key: "dustLight", label: "Intensité des poussières", type: "slider", min: 0, max: 4, step: 0.1 },
+        { key: "dust", label: "Quantité de poussières", type: "slider", min: 0, max: 4, step: 0.1 },
         { key: "sphere", label: "Sphère de poussière", type: "toggle" },
         { key: "sphereGap", label: "Distance de la sphère", type: "slider", min: 0.02, max: 1.5, step: 0.02 },
         { key: "rotation", label: "Rotation automatique", type: "slider", min: 0, max: 1, step: 0.05 },
@@ -767,7 +771,7 @@ void main() {
   float onShell = 1.0 - step(0.04 * uShellR, abs(length(aPos) - uShellR));
   float front = smoothstep(0.0, 0.45 * max(uShellR, 0.001), vp.z - cz);
   a *= mix(1.0, 0.2, onShell * front);
-  vColor = vec4(aColor.rgb, a);
+  vColor = vec4(aColor.rgb, min(1.0, a));
 }`;
   const POINT_FS = `
 precision mediump float;
@@ -1354,7 +1358,7 @@ void main() {
       gl.bindBuffer(gl.ARRAY_BUFFER, starBuf);
       gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(stars), gl.STATIC_DRAW);
       gl.bindBuffer(gl.ARRAY_BUFFER, starHiBuf);
-      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(Math.max(1, starCount)).fill(1), gl.STATIC_DRAW);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(Math.max(1, starCount)), gl.STATIC_DRAW);
 
       updateHighlight();
     }
@@ -2609,19 +2613,7 @@ void main() {
 
       if (state.settings.halo > 0) drawHalos();
 
-      // Étoiles.
-      gl.useProgram(pointProg.p);
-      setCommon(pointProg);
-      gl.uniform1f(pointProg.uniforms.uPx, state.height * 0.0021);
-      gl.uniform1f(pointProg.uniforms.uDim, 1);
-      gl.uniform1f(pointProg.uniforms.uTwinkle, 1);
-      gl.uniform1f(pointProg.uniforms.uDrift, 1);
-      gl.uniform1f(pointProg.uniforms.uShellR, state.settings.sphere ? state.sphereRadius || 0 : 0);
-      gl.uniform1f(pointProg.uniforms.uPulse, 0);
-      gl.uniform1f(pointProg.uniforms.uFlat, 0);
-      bindAttribs(pointProg, POINT_LAYOUT, starBuf, starHiBuf);
-      gl.drawArrays(gl.POINTS, 0, state.starCount);
-      disableAll(pointProg);
+      if (state.settings.dustLight > 0 && state.starCount) drawDust();
 
       drawLinks();
 
@@ -2630,6 +2622,23 @@ void main() {
       drawNodes(nodeProg);
 
       placeLabels();
+    }
+
+    // Poussière d'espace et sphère. L'intensité multiplie l'opacité de chaque grain : les grains ne sont
+    // jamais mis en avant (aHi = 0, starHiBuf), uDim agit donc sur tous.
+    function drawDust() {
+      gl.useProgram(pointProg.p);
+      setCommon(pointProg);
+      gl.uniform1f(pointProg.uniforms.uPx, state.height * 0.0021);
+      gl.uniform1f(pointProg.uniforms.uDim, state.settings.dustLight);
+      gl.uniform1f(pointProg.uniforms.uTwinkle, 1);
+      gl.uniform1f(pointProg.uniforms.uDrift, 1);
+      gl.uniform1f(pointProg.uniforms.uShellR, state.settings.sphere ? state.sphereRadius || 0 : 0);
+      gl.uniform1f(pointProg.uniforms.uPulse, 0);
+      gl.uniform1f(pointProg.uniforms.uFlat, 0);
+      bindAttribs(pointProg, POINT_LAYOUT, starBuf, starHiBuf);
+      gl.drawArrays(gl.POINTS, 0, state.starCount);
+      disableAll(pointProg);
     }
 
     function placeLabels() {
@@ -2903,7 +2912,6 @@ void main() {
 .ng-legend.ng-focusing .ng-legend-row { opacity: 0.45; }
 .ng-legend.ng-focusing .ng-legend-row.ng-on { opacity: 1; color: var(--text-normal, #dadada); font-weight: 600; background: var(--background-modifier-hover, rgba(255,255,255,0.07)); }
 .ng-legend-row i { flex: none; width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
-.ng-dark .ng-legend-row i { box-shadow: 0 0 8px currentColor; }
 .ng-legend-row span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ng-controls, .ng-card, .ng-panel { background: var(--ng-surface); border: 1px solid var(--ng-line); -webkit-backdrop-filter: blur(18px) saturate(1.2); backdrop-filter: blur(18px) saturate(1.2); }
 /* Une seule barre pour les actions de la vue. */
@@ -2960,7 +2968,7 @@ void main() {
 .ng-panel-group { margin: 0; padding: 0; border: 0; }
 .ng-root .ng-panel-section { margin: 10px 0 2px; font-size: 11px; font-weight: 600; line-height: 16px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-muted, #a3a3a3); }
 /* Une ligne par réglage : libellé | contrôle | valeur, tous centrés verticalement. */
-.ng-row { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(80px, 1fr) 40px; align-items: center; column-gap: 10px; min-height: 30px; font-size: 13px; line-height: 16px; color: var(--text-normal, #dadada); }
+.ng-row { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(80px, 1fr) 40px; align-items: center; column-gap: 10px; min-height: 30px; font-size: 13px; line-height: 16px; color: var(--text-normal, #dadada); }
 .ng-row-name { cursor: pointer; overflow-wrap: anywhere; }
 .ng-row-value { justify-self: end; font-size: 12px; line-height: 16px; color: var(--text-muted, #a3a3a3); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .ng-row-select select { grid-column: 2 / 4; justify-self: stretch; }
