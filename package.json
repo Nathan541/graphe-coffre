@@ -1,6 +1,6 @@
 {
   "name": "graphe-coffre",
-  "version": "0.27.0",
+  "version": "0.28.0",
   "private": true,
   "description": "Module Obsidian : graphe 3D du coffre, filaments multicolores animés.",
   "license": "MIT",

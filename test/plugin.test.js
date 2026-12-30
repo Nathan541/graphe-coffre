@@ -1004,6 +1004,39 @@ test("Supprimer : corbeille pour le fichier sélectionné, clavier dans le graph
   }
 });
 
+test("explorateur : Supprimer met aussi un dossier à la corbeille, jamais un dossier principal rempli", async () => {
+  const doc = globalThis.document;
+  globalThis.document = { body: {}, documentElement: {}, querySelector: () => null };
+  try {
+    const app = fakeApp(["P/c.md"], {});
+    const folder = (path, children) => ({ path, name: path.split("/").pop(), children });
+    const sub = folder("P/Sous", [new TFile("P/Sous/a.md"), folder("P/Sous/Fin", [new TFile("P/Sous/Fin/b.md")])]);
+    const root = folder("P", [sub, new TFile("P/c.md")]);
+    app.vault.getAbstractFileByPath = (p) => ({ P: root, "P/Sous": sub })[p] || null;
+    const trashed = [];
+    app.vault.getConfig = () => "system";
+    app.fileManager = { trashFile: async (f) => trashed.push(f.path) };
+    app.workspace.iterateAllLeaves = () => {};
+    app.workspace.getLeavesOfType = () => [];
+    const tree = { focusedItem: null, selectedDoms: new Set() };
+    app.workspace.activeLeaf = { view: { getViewType: () => "file-explorer", tree } };
+    const plugin = new Plugin_(app);
+    const press = (path) => {
+      tree.focusedItem = { file: { path } };
+      return plugin.onDeleteKey({ key: "Backspace", target: globalThis.document.body, preventDefault() {}, stopPropagation() {} });
+    };
+    await press("P/Sous");
+    assert.deepEqual(trashed, ["P/Sous"]);
+    await press("P");
+    assert.deepEqual(trashed, ["P/Sous"], "dossier principal rempli");
+    root.children.length = 0;
+    await press("P");
+    assert.deepEqual(trashed, ["P/Sous", "P"], "dossier principal vide");
+  } finally {
+    globalThis.document = doc;
+  }
+});
+
 test("explorateur : le fichier cliqué garde le clavier, Supprimer le vise, une page en cours d'écriture jamais", async () => {
   const doc = globalThis.document;
   const blurred = [];
@@ -1042,12 +1075,13 @@ test("explorateur : le fichier cliqué garde le clavier, Supprimer le vise, une 
     assert.deepEqual(trashed, ["a.md", "a.md"]);
     assert.equal(stopped, 2);
 
-    // Flèches : le contour a changé de fichier, Supprimer aussi. Sur un dossier, rien.
+    // Flèches : le contour a changé de fichier, Supprimer aussi. La racine n'est jamais visée.
     tree.focusedItem = fileItems["b.md"];
     await press("Delete");
     assert.deepEqual(trashed.slice(2), ["b.md"]);
-    tree.focusedItem = fileItems.Dossier;
+    tree.focusedItem = item("/");
     await press("Backspace");
+    assert.deepEqual(trashed.length, 3);
 
     // Curseur dans la page (clic, ou renommage en cours), plusieurs éléments sélectionnés, Option + ⌫ : rien.
     await click();

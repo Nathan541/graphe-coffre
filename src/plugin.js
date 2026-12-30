@@ -65,6 +65,8 @@ function folderNote(app, folder) {
   return note instanceof obsidian.TFile ? note : null;
 }
 const isFolder = (f) => !!f && Array.isArray(f.children);
+// Fichiers et sous-dossiers d'un dossier, à tous les niveaux.
+const countInside = (folder) => folder.children.reduce((n, f) => n + 1 + (isFolder(f) ? countInside(f) : 0), 0);
 // Fichier qu'Obsidian affiche lui-même (note, PDF, image, son…). Les autres s'ouvrent dans une autre
 // application, comme les fichiers Google, même quand un module déclare leur extension.
 function shownByObsidian(app, file) {
@@ -368,7 +370,9 @@ class PageView extends obsidian.FileView {
     const all = folder.children;
     const shown = all.filter((f) => !(archives && archives.estMasque(f.path)));
     const name = (f) => (isFolder(f) || f.extension !== "md" ? f.name : f.basename);
-    shown.sort((a, b) => isFolder(b) - isFolder(a) || name(a).localeCompare(name(b), "fr", { numeric: true, sensitivity: "base" }));
+    // Comme dans l'explorateur : les dossiers par nom, puis les fichiers du plus récemment modifié au plus ancien.
+    const changed = (f) => (!isFolder(f) && f.stat && f.stat.mtime) || 0;
+    shown.sort((a, b) => isFolder(b) - isFolder(a) || changed(b) - changed(a) || name(a).localeCompare(name(b), "fr", { numeric: true, sensitivity: "base" }));
     const list = sheet.createDiv({ cls: "graphe-page-liste" });
     for (const f of shown) {
       const row = list.createEl("button", { cls: "graphe-page-ligne" });
@@ -874,9 +878,13 @@ class GrapheCoffrePlugin extends obsidian.Plugin {
     if (document.querySelector(".modal-container, .suggestion-container, .menu")) return;
     const target = ev.target;
     if (target && target.closest && target.closest("input, textarea, select, [contenteditable='true']")) return;
-    const picked = this.pickedFile();
+    const picked = this.pickedItem();
     if (picked) {
       stop();
+      // Dossier principal (Inbox, Projets, Domaines, Ressources) : une touche ne doit pas emporter tout le coffre.
+      if (isFolder(picked) && picked.children.length && !picked.path.includes("/")) {
+        return void new obsidian.Notice(`« ${picked.name} » est un dossier principal : il n'est pas supprimé.`);
+      }
       return this.trashFile(picked);
     }
     // Après un clic sur un point, la page s'affiche à côté et rien n'a le clavier : il est alors au graphe, sauf
@@ -891,19 +899,21 @@ class GrapheCoffrePlugin extends obsidian.Plugin {
     return this.trashFile(file);
   }
 
-  // Fichier entouré dans l'explorateur (clic ou flèches), tant que l'explorateur est le panneau actif, ou null.
-  // Plusieurs éléments sélectionnés : rien, Obsidian et « Sélection multiple » ont leurs propres commandes.
-  pickedFile() {
+  // Fichier ou dossier entouré dans l'explorateur (clic ou flèches), tant que l'explorateur est le panneau actif,
+  // ou null. Plusieurs éléments sélectionnés : rien, Obsidian et « Sélection multiple » ont leurs propres commandes.
+  // Un dossier ouvert dans le graphe n'est jamais visé : on y passe en naviguant, sans l'avoir choisi.
+  pickedItem() {
     const leaf = this.app.workspace.activeLeaf;
     const tree = leaf && leaf.view && leaf.view.getViewType && leaf.view.getViewType() === "file-explorer" ? leaf.view.tree : null;
     const item = tree && !(tree.selectedDoms && tree.selectedDoms.size) ? tree.focusedItem : null;
-    const file = item && item.file ? this.app.vault.getAbstractFileByPath(item.file.path) : null;
-    return file instanceof obsidian.TFile ? file : null;
+    const file = item && item.file && item.file.path !== "/" ? this.app.vault.getAbstractFileByPath(item.file.path) : null;
+    return file instanceof obsidian.TFile || isFolder(file) ? file : null;
   }
 
   // Corbeille choisie dans Obsidian. Si le réglage est « suppression définitive », celle de l'ordinateur.
   async trashFile(file) {
     const { vault, fileManager } = this.app;
+    const inside = isFolder(file) ? countInside(file) : 0;
     const over = this.pageOverGraph();
     this.trashing = true;
     try {
@@ -920,7 +930,9 @@ class GrapheCoffrePlugin extends obsidian.Plugin {
     if (over) await this.returnToGraph();
     else this.closeSide();
     this.renderViews();
-    new obsidian.Notice(`« ${file.name} » est dans la corbeille.`);
+    new obsidian.Notice(
+      inside ? `« ${file.name} » et ${inside > 1 ? `ses ${inside} éléments` : "son élément"} sont dans la corbeille.` : `« ${file.name} » est dans la corbeille.`
+    );
   }
 
   // Graphe → explorateur : déplie les parents et le dossier, le met en évidence et y fait défiler.
