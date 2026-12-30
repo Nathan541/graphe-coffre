@@ -394,8 +394,6 @@ class GrapheCoffrePlugin extends obsidian.Plugin {
     this.sideLeaf = null;
     // Dernier élément cliqué : dit si l'on est devant le graphe quand rien n'a le clavier (onDeleteKey).
     this.pressed = null;
-    // Fichier cliqué dans l'explorateur, tant que rien d'autre n'a été cliqué ni tapé : Supprimer le vise.
-    this.picked = null;
     this.trashing = false;
     this.saveTimer = null;
     this.fileLinks = new Map();
@@ -472,12 +470,7 @@ class GrapheCoffrePlugin extends obsidian.Plugin {
       }, true);
       this.registerDomEvent(document, "keydown", (ev) => this.onKeyDown(ev), true);
       this.registerDomEvent(document, "keydown", (ev) => this.onDeleteKey(ev), true);
-      this.registerDomEvent(document, "pointerdown", (ev) => {
-        this.pressed = ev.target;
-        this.picked = null;
-      }, true);
-      // Texte dicté ou inséré sans touche : la note est en cours d'écriture.
-      this.registerDomEvent(document, "input", () => { this.picked = null; }, true);
+      this.registerDomEvent(document, "pointerdown", (ev) => { this.pressed = ev.target; }, true);
     }
   }
 
@@ -505,8 +498,7 @@ class GrapheCoffrePlugin extends obsidian.Plugin {
       if (!file) return;
       ev.preventDefault();
       ev.stopPropagation();
-      this.picked = file;
-      return this.showFile(file);
+      return this.pickFile(file);
     }
     if (title || !target.closest(".tree-item-self, .nav-file-title")) return this.showFolder("");
   }
@@ -539,6 +531,24 @@ class GrapheCoffrePlugin extends obsidian.Plugin {
       await new Promise((resolve) => window.setTimeout(resolve, 50));
     }
     return null;
+  }
+
+  // Fichier cliqué dans l'explorateur : sa page s'ouvre, mais le clavier reste sur le fichier, entouré comme un
+  // élément atteint avec Tab. C'est l'état prévu par Obsidian quand l'explorateur est le panneau actif : flèches,
+  // Entrée (renommer) et Supprimer visent alors le fichier. Un clic dans la page y met le curseur et retire le contour.
+  async pickFile(path) {
+    const press = this.pressed;
+    await this.showFile(path);
+    const typing = document.activeElement;
+    if (typing && typing.blur) typing.blur();
+    // Obsidian annonce la page ouverte juste après : les autres panneaux (propriétés, plan) la suivent d'abord.
+    await new Promise((resolve) => window.setTimeout(resolve, 20));
+    if (this.pressed !== press) return;
+    const ws = this.app.workspace;
+    const leaf = ws.getLeavesOfType("file-explorer").find((l) => l.view && l.view.tree && l.view.fileItems && l.view.fileItems[path]);
+    if (!leaf || typeof leaf.view.tree.setFocusedItem !== "function") return;
+    ws.setActiveLeaf(leaf, { focus: true });
+    leaf.view.tree.setFocusedItem(leaf.view.fileItems[path], false);
   }
 
   // Fichier choisi dans l'explorateur : le graphe se centre dessus, sa page s'ouvre par-dessus.
@@ -829,29 +839,25 @@ class GrapheCoffrePlugin extends obsidian.Plugin {
     if (!commands.executeCommandById("recherche-evazion:ouvrir")) commands.executeCommandById("global-search:open");
   }
 
-  // Touche Supprimer : le fichier sélectionné dans le graphe, ou celui qui vient d'être cliqué dans
-  // l'explorateur, va à la corbeille. Jamais un dossier, et jamais pendant une saisie.
+  // Touche Supprimer : le fichier entouré dans l'explorateur, ou celui sélectionné dans le graphe, va à la
+  // corbeille. Jamais un dossier, et jamais pendant une saisie : dans une page, elle efface du texte.
   onDeleteKey(ev) {
-    if (!ev || ["Meta", "Shift", "Alt", "Control", "CapsLock"].includes(ev.key)) return;
+    if (!ev || (ev.key !== "Backspace" && ev.key !== "Delete")) return;
     const stop = () => {
       ev.preventDefault();
       ev.stopPropagation();
     };
-    const isDelete = ev.key === "Backspace" || ev.key === "Delete";
     // Touche maintenue : elle ne doit pas atteindre la note en train de partir à la corbeille.
-    if (isDelete && this.trashing) return stop();
-    const picked = this.picked;
-    this.picked = null;
-    if (!isDelete) return;
+    if (this.trashing) return stop();
     if (ev.defaultPrevented || ev.isComposing || ev.repeat || ev.altKey || ev.ctrlKey || ev.shiftKey) return;
     if (document.querySelector(".modal-container, .suggestion-container, .menu")) return;
     const target = ev.target;
-    const over = this.pickedFile(picked, target);
-    if (over) {
-      stop();
-      return this.trashFile(over);
-    }
     if (target && target.closest && target.closest("input, textarea, select, [contenteditable='true']")) return;
+    const picked = this.pickedFile();
+    if (picked) {
+      stop();
+      return this.trashFile(picked);
+    }
     // Après un clic sur un point, la page s'affiche à côté et rien n'a le clavier : il est alors au graphe, sauf
     // si le dernier clic était dans un autre panneau (la page d'à côté, l'explorateur).
     const nowhere = !target || target === document.body || target === document.documentElement;
@@ -864,12 +870,14 @@ class GrapheCoffrePlugin extends obsidian.Plugin {
     return this.trashFile(file);
   }
 
-  // Fichier qui vient d'être cliqué dans l'explorateur et dont la page est affichée, ou null. Le clic a mis le
-  // curseur dans la note, mais rien n'y a encore été tapé.
-  pickedFile(path, target) {
-    if (!path || (target && target.closest && target.closest("input, textarea, select, .inline-title, .view-header-title"))) return null;
-    const shown = this.app.workspace.getActiveFile();
-    return shown && shown.path === path ? shown : null;
+  // Fichier entouré dans l'explorateur (clic ou flèches), tant que l'explorateur est le panneau actif, ou null.
+  // Plusieurs éléments sélectionnés : rien, Obsidian et « Sélection multiple » ont leurs propres commandes.
+  pickedFile() {
+    const leaf = this.app.workspace.activeLeaf;
+    const tree = leaf && leaf.view && leaf.view.getViewType && leaf.view.getViewType() === "file-explorer" ? leaf.view.tree : null;
+    const item = tree && !(tree.selectedDoms && tree.selectedDoms.size) ? tree.focusedItem : null;
+    const file = item && item.file ? this.app.vault.getAbstractFileByPath(item.file.path) : null;
+    return file instanceof obsidian.TFile ? file : null;
   }
 
   // Corbeille choisie dans Obsidian. Si le réglage est « suppression définitive », celle de l'ordinateur.

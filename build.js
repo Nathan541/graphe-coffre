@@ -22,6 +22,8 @@ const viewCss = `
 .graphe-page-entree .view-content, .graphe-page-entree .view-header { animation: graphe-page-entree .24s cubic-bezier(.2, .8, .2, 1); }
 @keyframes graphe-page-entree { from { opacity: 0; transform: scale(.985); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { .graphe-page-entree .view-content, .graphe-page-entree .view-header { animation: none; } }
+/* Fichier qui a le clavier dans l'explorateur : contour d'accentuation, au lieu du gris d'Obsidian, proche du fond actif. */
+body:not(.is-phone) .workspace-leaf.mod-active .tree-item-self.nav-file-title.has-focus { box-shadow: 0 0 0 2px var(--interactive-accent); }
 /* Page d'un fichier qui n'est pas une note, ou d'un dossier sans note : mêmes largeur, marges et titre qu'une note. */
 .graphe-page { overflow-y: auto; padding: var(--file-margins, 32px); }
 .graphe-page-feuille { max-width: var(--file-line-width, 700px); margin: 0 auto; }

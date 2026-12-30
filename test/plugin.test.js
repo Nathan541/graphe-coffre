@@ -995,59 +995,76 @@ test("Supprimer : corbeille pour le fichier sélectionné, clavier dans le graph
   }
 });
 
-test("Supprimer : fichier cliqué dans l'explorateur, tant que rien n'est cliqué ni tapé ensuite", async () => {
+test("explorateur : le fichier cliqué garde le clavier, Supprimer le vise, une page en cours d'écriture jamais", async () => {
   const doc = globalThis.document;
-  globalThis.document = { body: {}, documentElement: {}, querySelector: () => null };
+  const blurred = [];
+  globalThis.document = { body: {}, documentElement: {}, querySelector: () => null, activeElement: { blur: () => blurred.push("page") } };
   try {
     const app = fakeApp(["a.md", "b.md"], {});
     const trashed = [];
-    let shown = "a.md";
     app.vault.getConfig = () => "system";
     app.fileManager = { trashFile: async (f) => trashed.push(f.path) };
-    app.workspace.getLeavesOfType = () => [];
     app.workspace.iterateAllLeaves = () => {};
-    app.workspace.getActiveFile = () => app.vault.getAbstractFileByPath(shown);
+    const item = (path) => ({ file: app.vault.getAbstractFileByPath(path) || { path } });
+    const fileItems = { "a.md": item("a.md"), "b.md": item("b.md"), Dossier: item("Dossier") };
+    const tree = { focusedItem: null, selectedDoms: new Set(), setFocusedItem(it) { this.focusedItem = it; } };
+    const explorer = { view: { getViewType: () => "file-explorer", tree, fileItems } };
+    const page = { view: { getViewType: () => "markdown" } };
+    app.workspace.getLeavesOfType = (type) => (type === "file-explorer" ? [explorer] : []);
+    app.workspace.setActiveLeaf = (leaf) => { app.workspace.activeLeaf = leaf; };
     const plugin = new Plugin_(app);
-    plugin.showFile = () => {};
+    plugin.showFile = async () => { app.workspace.activeLeaf = page; };
     let stopped = 0;
     const title = { getAttribute: () => "a.md" };
     const row = { closest: (sel) => (sel === ".nav-files-container" || sel === ".nav-file-title" ? title : null) };
-    const click = () => plugin.onExplorerClick({ target: row, button: 0, preventDefault() {}, stopPropagation() {} });
+    const click = () => {
+      plugin.pressed = row;
+      return plugin.onExplorerClick({ target: row, button: 0, preventDefault() {}, stopPropagation() {} });
+    };
     const editor = { closest: (sel) => (sel.includes("contenteditable") ? {} : null) };
-    const field = { closest: (sel) => (sel.includes("input") ? {} : null) };
-    const press = (key, target = editor, more) => plugin.onDeleteKey(Object.assign({ key, target, preventDefault: () => stopped++, stopPropagation() {} }, more));
+    const press = (key, target = globalThis.document.body, more) => plugin.onDeleteKey(Object.assign({ key, target, preventDefault: () => stopped++, stopPropagation() {} }, more));
 
-    // Le curseur est dans la note ouverte par le clic, mais rien n'y a été tapé. Cmd + ⌫ aussi, comme le Finder.
-    click();
+    await click();
+    assert.deepEqual(blurred, ["page"], "le curseur sort de la page");
+    assert.equal(app.workspace.activeLeaf, explorer);
+    assert.equal(tree.focusedItem, fileItems["a.md"], "fichier entouré");
     await press("Backspace");
-    click();
-    await press("Meta");
-    await press("Backspace", editor, { metaKey: true });
+    await press("Backspace", undefined, { metaKey: true });
     assert.deepEqual(trashed, ["a.md", "a.md"]);
     assert.equal(stopped, 2);
 
-    // Une seule fois par clic, plus rien après une touche, un champ, un autre fichier affiché, Option + ⌫.
+    // Flèches : le contour a changé de fichier, Supprimer aussi. Sur un dossier, rien.
+    tree.focusedItem = fileItems["b.md"];
+    await press("Delete");
+    assert.deepEqual(trashed.slice(2), ["b.md"]);
+    tree.focusedItem = fileItems.Dossier;
     await press("Backspace");
-    click();
-    await press("x");
-    await press("Backspace");
-    click();
-    await press("Backspace", field);
-    click();
-    shown = "b.md";
-    await press("Backspace");
-    shown = "a.md";
-    click();
-    await press("Backspace", editor, { altKey: true });
-    await press("Backspace");
-    assert.equal(trashed.length, 2);
-    assert.equal(stopped, 2);
 
-    // Touche maintenue pendant la suppression : arrêtée avant la note.
+    // Curseur dans la page (clic, ou renommage en cours), plusieurs éléments sélectionnés, Option + ⌫ : rien.
+    await click();
+    await press("Backspace", editor);
+    app.workspace.activeLeaf = page;
+    await press("Backspace");
+    app.workspace.activeLeaf = explorer;
+    await press("Backspace", undefined, { altKey: true });
+    tree.selectedDoms.add(fileItems["b.md"]);
+    await press("Backspace");
+    tree.selectedDoms.clear();
+    assert.equal(trashed.length, 3);
+    assert.equal(stopped, 3);
+
+    // Clic dans la page avant la fin de l'ouverture : le clavier lui reste.
+    app.workspace.activeLeaf = null;
+    const opening = click();
+    plugin.pressed = editor;
+    await opening;
+    assert.equal(app.workspace.activeLeaf, page);
+
+    // Touche maintenue pendant la suppression : arrêtée avant la page.
     plugin.trashing = true;
     await press("Backspace", editor, { repeat: true });
-    assert.equal(stopped, 3);
-    assert.equal(trashed.length, 2);
+    assert.equal(stopped, 4);
+    assert.equal(trashed.length, 3);
   } finally {
     globalThis.document = doc;
   }
